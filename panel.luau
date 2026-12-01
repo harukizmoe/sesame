@@ -17,7 +17,7 @@ local IMAGE_HEIGHT = 420
 -- gets a dark card and white text. Light mode gets a light card and black text.
 local function card_style()
   if noctalia.isDarkMode() then
-    return "#14121899", { text = "#f2eef7", muted = "#cfc8da", accent = "#cfbcff" }
+    return "#3a3446b3", { text = "#f2eef7", muted = "#d8d2e2", accent = "#cfbcff" }
   end
   return "#f2eef699", { text = "#1b1720", muted = "#4d4560", accent = "#5b4b8a" }
 end
