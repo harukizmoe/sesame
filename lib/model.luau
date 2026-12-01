@@ -159,6 +159,28 @@ function M.line_count(text)
   return count
 end
 
+-- Pinned items first, then newest first, then by id. Returns a new list.
+function M.sort_pinned(items)
+  local out = {}
+  for i, item in ipairs(items or {}) do
+    out[i] = item
+  end
+  table.sort(out, function(a, b)
+    local ap = a.pinned == true
+    local bp = b.pinned == true
+    if ap ~= bp then
+      return ap
+    end
+    local ats = a.ts or 0
+    local bts = b.ts or 0
+    if ats ~= bts then
+      return ats > bts
+    end
+    return a.id < b.id
+  end)
+  return out
+end
+
 -- Rank one list. With an empty query the caller's order is kept. `score`
 -- returns a number for a match and nil otherwise.
 function M.filter(items, query, score, limit)
@@ -203,6 +225,11 @@ function M.filter(items, query, score, limit)
     ranked[#ranked + 1] = entry
   end
   table.sort(ranked, function(a, b)
+    local ap = a.item.pinned == true
+    local bp = b.item.pinned == true
+    if ap ~= bp then
+      return ap
+    end
     if a.score ~= b.score then
       return a.score > b.score
     end

@@ -26,6 +26,7 @@ end
 local dataDir = noctalia.pluginDataDir()
 if dataDir then
   noctalia.removeFile(dataDir .. "/type.txt")
+  noctalia.removeFile(dataDir .. "/new-secret.txt")
 end
 
 local secrets = {}
@@ -40,8 +41,21 @@ local loading = false
 local loadFailed = false
 local refreshToken = 0
 local clickedId = nil
+local creating = false
+local create_path = ""
+local create_value = ""
+local create_error = ""
+local create_busy = false
+local create_focus = "path"
+local createKey = 0
+local create_overwrite = false
+local pendingSelect = nil
+local pending_delete = nil
+local delete_busy = false
 
 local render -- defined below; rows and async callbacks call back into it
+local refresh
+local request_secret_delete
 
 local function tr(key, subst)
   return noctalia.tr(key, subst)
@@ -58,14 +72,19 @@ local function normalize_history(value)
   end
   for _, entry in ipairs(value) do
     if type(entry) == "table" and type(entry.ts) == "number" then
+      local item
       if type(entry.text) == "string" then
-        list[#list + 1] = model.text_item(entry.text, entry.ts)
+        item = model.text_item(entry.text, entry.ts)
       elseif type(entry.image) == "table" and type(entry.image.path) == "string" then
-        list[#list + 1] = model.image_item(entry.image, entry.ts)
+        item = model.image_item(entry.image, entry.ts)
+      end
+      if item ~= nil then
+        item.pinned = entry.pinned == true
+        list[#list + 1] = item
       end
     end
   end
-  return list
+  return model.sort_pinned(list)
 end
 
 local function age_label(ts)
@@ -163,6 +182,21 @@ local function copy_image(item, paste, focusId)
 end
 
 local function type_text(text)
+  if loading or loadFailed then
+    create_error = tr("panel.create_error_loading")
+    render()
+    return
+  end
+  if not create_overwrite then
+    for _, item in ipairs(secrets) do
+      if item.payload ~= nil and item.payload.name == name then
+        create_overwrite = true
+        create_error = tr("panel.create_error_exists", { name = name })
+        render()
+        return
+      end
+    end
+  end
   local dir = noctalia.pluginDataDir()
   if not dir then
     notify_error(tr("notify.type_failed"), tr("panel.title"))
@@ -233,7 +267,11 @@ end
 
 local function delete_current()
   local item = selected_item()
-  if item == nil or item.source ~= "clip" then
+  if item == nil then
+    return
+  end
+  if item.source == "secret" then
+    request_secret_delete(item.payload.name)
     return
   end
   if item.kind == "image" then
@@ -242,6 +280,18 @@ local function delete_current()
     noctalia.state.set("history_delete", { text = item.payload.text })
   end
   noctalia.notify(tr("panel.title"), tr("panel.deleted"))
+end
+
+local function toggle_pin()
+  local item = selected_item()
+  if item == nil or item.source ~= "clip" then
+    return
+  end
+  if item.kind == "image" then
+    noctalia.state.set("history_pin", { image_hash = item.image.hash })
+  else
+    noctalia.state.set("history_pin", { text = item.payload.text })
+  end
 end
 
 local function label_for(item)
@@ -290,6 +340,30 @@ local function item_meta(item)
 end
 
 local function render_row(item, index)
+  local children = {
+    ui.glyph({
+      name = icon_for(item),
+      size = 16,
+      color = item.kind == "secret" and "primary" or "on_surface_variant",
+    }),
+    ui.column({ gap = 1, flexGrow = 1 }, {
+      ui.label({
+        text = label_for(item),
+        maxLines = 1,
+        fontWeight = index == selected and "medium" or "regular",
+      }),
+      ui.label({
+        text = item_meta(item),
+        fontSize = 11,
+        color = "on_surface_variant",
+        maxLines = 1,
+      }),
+    }),
+  }
+  if item.pinned == true then
+    children[#children + 1] = ui.glyph({ name = "pin-filled", size = 12, color = "primary" })
+  end
+
   return ui.row({
     key = "row-" .. item.id,
     gap = 10,
@@ -313,26 +387,7 @@ local function render_row(item, index)
         render()
       end
     end,
-  }, {
-    ui.glyph({
-      name = icon_for(item),
-      size = 16,
-      color = item.kind == "secret" and "primary" or "on_surface_variant",
-    }),
-    ui.column({ gap = 1, flexGrow = 1 }, {
-      ui.label({
-        text = label_for(item),
-        maxLines = 1,
-        fontWeight = index == selected and "medium" or "regular",
-      }),
-      ui.label({
-        text = item_meta(item),
-        fontSize = 11,
-        color = "on_surface_variant",
-        maxLines = 1,
-      }),
-    }),
-  })
+  }, children)
 end
 
 local function empty_list()
@@ -476,7 +531,21 @@ local function preview_actions(item)
       tooltip = tr("panel.copy"),
       onClick = "onCopySelected",
     }),
+    ui.button({
+      glyph = "clipboard",
+      variant = "ghost",
+      tooltip = tr("panel.paste"),
+      onClick = "onPasteSelected",
+    }),
   }
+  if item.source == "clip" then
+    actions[#actions + 1] = ui.button({
+      glyph = "pin-filled",
+      variant = item.pinned == true and "primary" or "ghost",
+      tooltip = item.pinned == true and tr("panel.unpin") or tr("panel.pin"),
+      onClick = "onPinSelected",
+    })
+  end
   if item.kind ~= "image" then
     actions[#actions + 1] = ui.button({
       glyph = "keyboard",
@@ -485,14 +554,12 @@ local function preview_actions(item)
       onClick = "onTypeSelected",
     })
   end
-  if item.source == "clip" then
-    actions[#actions + 1] = ui.button({
-      glyph = "trash",
-      variant = "ghost",
-      tooltip = tr("panel.delete"),
-      onClick = "onDeleteSelected",
-    })
-  end
+  actions[#actions + 1] = ui.button({
+    glyph = "trash",
+    variant = "ghost",
+    tooltip = tr("panel.delete"),
+    onClick = "onDeleteSelected",
+  })
   actions[#actions + 1] = ui.button({
     glyph = "close",
     variant = "ghost",
@@ -500,6 +567,39 @@ local function preview_actions(item)
     onClick = "onClosePanel",
   })
   return ui.row({ gap = 4, align = "center" }, actions)
+end
+
+local function delete_confirm_row(item)
+  return ui.row({
+    key = "confirm-delete",
+    gap = 8,
+    align = "center",
+    fill = "error/0.15",
+    border = "error",
+    borderWidth = 1,
+    radius = 8,
+    paddingH = 10,
+    paddingV = 6,
+  }, {
+    ui.label({
+      text = tr("panel.delete_secret_confirm", { name = item.payload.name }),
+      fontSize = 12,
+      flexGrow = 1,
+      maxLines = 2,
+    }),
+    ui.button({
+      text = tr("panel.delete"),
+      variant = "destructive",
+      controlSize = "sm",
+      onClick = "onConfirmDelete",
+    }),
+    ui.button({
+      text = tr("panel.cancel"),
+      variant = "ghost",
+      controlSize = "sm",
+      onClick = "onCancelDelete",
+    }),
+  })
 end
 
 local function preview_pane(item)
@@ -528,7 +628,7 @@ local function preview_pane(item)
     })
   end
 
-  return ui.column({ key = "preview-" .. item.id, flexGrow = 1, gap = 10, align = "stretch" }, {
+  local children = {
     ui.row({ align = "center", gap = 8 }, {
       ui.column({ gap = 2, flexGrow = 1 }, {
         ui.label({ text = preview_title(item), fontSize = 14, fontWeight = "bold", maxLines = 1 }),
@@ -536,8 +636,80 @@ local function preview_pane(item)
       }),
       preview_actions(item),
     }),
-    preview_body(item),
+  }
+  if item.kind == "secret" and pending_delete == item.payload.name then
+    children[#children + 1] = delete_confirm_row(item)
+  end
+  children[#children + 1] = preview_body(item)
+
+  return ui.column({ key = "preview-" .. item.id, flexGrow = 1, gap = 10, align = "stretch" }, children)
+end
+
+local function create_pane()
+  local field = {
+    fill = "on_surface/0.08",
+    radius = 8,
+    paddingH = 10,
+    paddingV = 5,
+    border = "outline_variant/0.35",
+    borderWidth = 1,
+    align = "stretch",
+  }
+  local children = {
+    ui.label({ text = tr("panel.create_title"), fontSize = 14, fontWeight = "bold" }),
+    ui.column(field, {
+      ui.input({
+        key = "create-path-" .. tostring(createKey),
+        value = create_path,
+        placeholder = tr("panel.create_path_placeholder"),
+        focus = create_focus == "path",
+        frameVisible = false,
+        controlSize = "sm",
+        enabled = not create_busy,
+        onChange = "onCreatePathChange",
+        onSubmit = "onCreatePathSubmit",
+      }),
+    }),
+    ui.column(field, {
+      ui.input({
+        key = "create-password-" .. tostring(createKey),
+        value = create_value,
+        placeholder = tr("panel.create_password_placeholder"),
+        focus = create_focus == "password",
+        password = true,
+        frameVisible = false,
+        controlSize = "sm",
+        enabled = not create_busy,
+        onChange = "onCreateValueChange",
+        onSubmit = "onCreateSubmit",
+      }),
+    }),
+  }
+  if create_error ~= "" then
+    children[#children + 1] = ui.label({
+      text = create_error,
+      fontSize = 11,
+      color = "error",
+      maxLines = 2,
+    })
+  end
+  children[#children + 1] = ui.row({ gap = 8, align = "center" }, {
+    ui.button({
+      text = create_overwrite and tr("panel.create_overwrite") or tr("panel.create_save"),
+      variant = "primary",
+      controlSize = "sm",
+      enabled = not create_busy,
+      onClick = "onCreateSave",
+    }),
+    ui.button({
+      text = tr("panel.create_cancel"),
+      variant = "ghost",
+      controlSize = "sm",
+      onClick = "onCreateCancel",
+    }),
+    ui.spacer({ flexGrow = 1 }),
   })
+  return ui.column({ key = "create-pane", flexGrow = 1, gap = 10, align = "stretch" }, children)
 end
 
 render = function()
@@ -595,7 +767,7 @@ render = function()
           key = "query_" .. tostring(inputKey),
           value = query,
           placeholder = source == "clip" and tr("panel.placeholder_clip") or tr("panel.placeholder_secret"),
-          focus = true,
+          focus = not creating,
           frameVisible = false,
           controlSize = "sm",
           onChange = "onQueryChange",
@@ -603,16 +775,21 @@ render = function()
         }),
       }),
       list_body,
-      ui.label({ text = tr("panel.hint"), fontSize = 10, color = "on_surface_variant", maxLines = 1 }),
+      ui.label({
+        text = source == "clip" and tr("panel.hint_clip") or tr("panel.hint_secret"),
+        fontSize = 10,
+        color = "on_surface_variant",
+        maxLines = 1,
+      }),
     }),
     ui.separator({ orientation = "vertical" }),
     ui.column({ flexGrow = 1, gap = 10, align = "stretch" }, {
-      preview_pane(selected_item()),
+      creating and source == "secret" and create_pane() or preview_pane(selected_item()),
     }),
   }))
 end
 
-local function refresh()
+refresh = function()
   if not isOpen then
     return
   end
@@ -651,8 +828,164 @@ local function refresh()
       secrets = list
     end
     rebuild()
+    if pendingSelect ~= nil and source == "secret" then
+      local target = "secret:" .. pendingSelect
+      for i, item in ipairs(visible) do
+        if item.id == target then
+          selected = i
+          break
+        end
+      end
+      pendingSelect = nil
+    end
     render()
   end)
+end
+
+request_secret_delete = function(name)
+  if delete_busy then
+    return
+  end
+  if pending_delete == name then
+    delete_busy = true
+    noctalia.runAsync({ "gopass", "rm", "-f", name }, function(result)
+      delete_busy = false
+      if result == nil or result.exitCode ~= 0 then
+        local reason = ""
+        if result ~= nil and type(result.stderr) == "string" then
+          reason = noctalia.string.trim(result.stderr):sub(1, 200)
+        end
+        notify_error(tr("notify.delete_failed"), tr("notify.delete_failed_body", { name = name, error = reason }))
+        render()
+        return
+      end
+      pending_delete = nil
+      noctalia.notify(tr("panel.title"), tr("panel.deleted_secret", { name = name }))
+      refresh()
+    end)
+    return
+  end
+  pending_delete = name
+  render()
+end
+
+local function validate_create()
+  local name = noctalia.string.trim(create_path or "")
+  if name == "" or name:sub(1, 1) == "/" then
+    return nil, tr("panel.create_error_path")
+  end
+  for segment in name:gmatch("[^/]+") do
+    if segment == ".." then
+      return nil, tr("panel.create_error_path")
+    end
+  end
+  if (create_value or "") == "" then
+    return nil, tr("panel.create_error_value")
+  end
+  return name
+end
+
+local function save_created()
+  if create_busy then
+    return
+  end
+  local name, reason = validate_create()
+  if name == nil then
+    create_error = reason
+    render()
+    return
+  end
+  if loading or loadFailed then
+    create_error = tr("panel.create_error_loading")
+    render()
+    return
+  end
+  if not create_overwrite then
+    for _, item in ipairs(secrets) do
+      if item.payload ~= nil and item.payload.name == name then
+        create_overwrite = true
+        create_error = tr("panel.create_error_exists", { name = name })
+        render()
+        return
+      end
+    end
+  end
+  local dir = noctalia.pluginDataDir()
+  if not dir then
+    create_error = tr("panel.create_error_start")
+    render()
+    return
+  end
+  local temp = dir .. "/new-secret.txt"
+  if not noctalia.writeFile(temp, create_value) then
+    create_error = tr("panel.create_error_write")
+    render()
+    return
+  end
+  create_busy = true
+  create_error = ""
+  render()
+
+  local script = 'gopass insert -f "$1" < "$2"; rc=$?; rm -f "$2"; exit $rc'
+  local started = noctalia.runAsync({ "sh", "-c", script, "sh", name, temp }, function(result)
+    noctalia.removeFile(temp)
+    create_busy = false
+    if result ~= nil and result.exitCode == 0 then
+      creating = false
+      create_path = ""
+      create_value = ""
+      create_error = ""
+      create_focus = "path"
+      create_overwrite = false
+      pendingSelect = name
+      query = ""
+      inputKey = inputKey + 1
+      noctalia.notify(tr("panel.title"), tr("panel.created", { name = name }))
+      refresh()
+      return
+    end
+    local failure = ""
+    if result ~= nil and type(result.stderr) == "string" then
+      failure = noctalia.string.trim(result.stderr):sub(1, 200)
+    end
+    create_error = failure ~= "" and failure or tr("panel.create_error_save")
+    render()
+  end)
+  if not started then
+    noctalia.removeFile(temp)
+    create_busy = false
+    create_error = tr("panel.create_error_start")
+    render()
+  end
+end
+
+local function open_create()
+  if source ~= "secret" then
+    return
+  end
+  creating = true
+  create_path = ""
+  create_value = ""
+  create_error = ""
+  create_busy = false
+  create_focus = "path"
+  create_overwrite = false
+  createKey = createKey + 1
+  inputKey = inputKey + 1
+  pending_delete = nil
+  render()
+end
+
+local function cancel_create()
+  creating = false
+  create_busy = false
+  create_path = ""
+  create_value = ""
+  create_error = ""
+  create_focus = "path"
+  create_overwrite = false
+  inputKey = inputKey + 1
+  render()
 end
 
 function onOpen(context)
@@ -663,6 +996,13 @@ function onOpen(context)
   visible = {}
   selected = 1
   clickedId = nil
+  creating = false
+  create_busy = false
+  create_error = ""
+  create_path = ""
+  create_value = ""
+  create_overwrite = false
+  pending_delete = nil
   clips = normalize_history(noctalia.state.get("history"))
   refresh()
 end
@@ -675,6 +1015,7 @@ function onQueryChange(value)
   query = type(value) == "string" and value or ""
   selected = 1
   clickedId = nil
+  pending_delete = nil
   rebuild()
   render()
 end
@@ -688,6 +1029,11 @@ local function show_source(next)
   inputKey = inputKey + 1
   selected = 1
   clickedId = nil
+  creating = false
+  create_busy = false
+  create_error = ""
+  create_overwrite = false
+  pending_delete = nil
   visible = {}
   rebuild()
   render()
@@ -717,12 +1063,70 @@ function onDeleteSelected()
   delete_current()
 end
 
+function onPasteSelected()
+  activate_current("paste")
+end
+
+function onPinSelected()
+  toggle_pin()
+end
+
+function onConfirmDelete()
+  if pending_delete ~= nil then
+    request_secret_delete(pending_delete)
+  end
+end
+
+function onCancelDelete()
+  pending_delete = nil
+  render()
+end
+
+function onCreateSave()
+  save_created()
+end
+
+function onCreateCancel()
+  cancel_create()
+end
+
+function onCreatePathChange(value)
+  create_path = type(value) == "string" and value or ""
+  create_overwrite = false
+end
+
+function onCreateValueChange(value)
+  create_value = type(value) == "string" and value or ""
+end
+
+function onCreatePathSubmit(value)
+  if type(value) == "string" then
+    create_path = value
+  end
+  create_focus = "password"
+  createKey = createKey + 1
+  render()
+end
+
+function onCreateSubmit(value)
+  if type(value) == "string" then
+    create_value = value
+  end
+  save_created()
+end
+
 function onClosePanel()
   panel.close()
 end
 
 function onKey(chord, pressed)
   if pressed == false or pressed == "false" then
+    return
+  end
+  if creating then
+    if chord == "Ctrl+n" then
+      cancel_create()
+    end
     return
   end
   if chord == "Up" then
@@ -739,6 +1143,10 @@ function onKey(chord, pressed)
     activate_current("type")
   elseif chord == "Ctrl+d" then
     delete_current()
+  elseif chord == "Ctrl+p" then
+    toggle_pin()
+  elseif chord == "Ctrl+n" then
+    open_create()
   elseif chord == "Ctrl+1" then
     show_source("clip")
   elseif chord == "Ctrl+2" then

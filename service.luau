@@ -35,15 +35,31 @@ end
 
 local function trim_to_limit()
   while #history > limit do
-    drop_entry(#history)
+    local victim
+    for i = #history, 1, -1 do
+      if history[i].pinned ~= true then
+        victim = i
+        break
+      end
+    end
+    if victim == nil then
+      break
+    end
+    drop_entry(victim)
   end
   local images = 0
-  for i = #history, 1, -1 do
+  for i = 1, #history do
     if history[i].image ~= nil then
       images = images + 1
-      if images > IMAGE_LIMIT then
-        drop_entry(i)
-      end
+    end
+  end
+  for i = #history, 1, -1 do
+    if images <= IMAGE_LIMIT then
+      break
+    end
+    if history[i].image ~= nil and history[i].pinned ~= true then
+      drop_entry(i)
+      images = images - 1
     end
   end
 end
@@ -55,7 +71,11 @@ local function save()
   local plain = {}
   for _, entry in ipairs(history) do
     if entry.text ~= nil then
-      plain[#plain + 1] = { text = entry.text, ts = entry.ts }
+      local row = { text = entry.text, ts = entry.ts }
+      if entry.pinned == true then
+        row.pinned = true
+      end
+      plain[#plain + 1] = row
     end
   end
   local encoded = noctalia.json.encode(plain)
@@ -87,6 +107,9 @@ local function publish()
     else
       copy[i] = { text = entry.text, ts = entry.ts }
     end
+    if entry.pinned == true then
+      copy[i].pinned = true
+    end
   end
   noctalia.state.set("history", copy)
 end
@@ -111,7 +134,11 @@ local function load_file()
       and #entry.text <= model.MAX_TEXT_BYTES
       and type(entry.ts) == "number"
     then
-      history[#history + 1] = { text = entry.text, ts = entry.ts }
+      history[#history + 1] = {
+        text = entry.text,
+        ts = entry.ts,
+        pinned = entry.pinned == true or nil,
+      }
     end
   end
   trim_to_limit()
@@ -180,13 +207,15 @@ local function push(text, now)
   if suppressed(text) then
     return
   end
+  local pinned = false
   for i, entry in ipairs(history) do
     if entry.text == text then
+      pinned = entry.pinned == true
       drop_entry(i)
       break
     end
   end
-  table.insert(history, 1, { text = text, ts = now })
+  table.insert(history, 1, { text = text, ts = now, pinned = pinned or nil })
   trim_to_limit()
   publish()
   save()
@@ -198,13 +227,15 @@ local function push_image(image, now)
   end
   lastImageHash = image.hash
   lastText = nil
+  local pinned = false
   for i, entry in ipairs(history) do
     if entry.image ~= nil and entry.image.hash == image.hash then
+      pinned = entry.pinned == true
       drop_entry(i)
       break
     end
   end
-  table.insert(history, 1, { image = image, ts = now })
+  table.insert(history, 1, { image = image, ts = now, pinned = pinned or nil })
   trim_to_limit()
   publish()
   save()
@@ -329,6 +360,29 @@ noctalia.state.watch("history_delete", function(request)
     end
   end
   noctalia.state.set("history_delete", nil)
+  publish()
+  save()
+end)
+
+noctalia.state.watch("history_pin", function(request)
+  if type(request) ~= "table" then
+    return
+  end
+  for _, entry in ipairs(history) do
+    local same_text = request.text ~= nil and entry.text == request.text
+    local same_image = request.image_hash ~= nil
+      and entry.image ~= nil
+      and entry.image.hash == request.image_hash
+    if same_text or same_image then
+      if entry.pinned == true then
+        entry.pinned = nil
+      else
+        entry.pinned = true
+      end
+      break
+    end
+  end
+  noctalia.state.set("history_pin", nil)
   publish()
   save()
 end)

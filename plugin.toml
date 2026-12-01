@@ -64,7 +64,7 @@ placement = "floating"
 position = "center"
 layer = "overlay"
 keyboard_focus = "exclusive"
-capture_keys = ["Up", "Down", "Ctrl+Return", "Ctrl+d", "Ctrl+1", "Ctrl+2"]
+capture_keys = ["Up", "Down", "Ctrl+Return", "Ctrl+d", "Ctrl+p", "Ctrl+n", "Ctrl+1", "Ctrl+2"]
 
 [[service]]
 id = "history"

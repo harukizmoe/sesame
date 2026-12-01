@@ -114,5 +114,31 @@ local tie = model.filter({
 }, "same", substring_score, 10)
 eq("tie broken by recency", tie[1].ts, 200)
 
+-- sort_pinned
+local pin_old = model.text_item("pinned old", 100)
+pin_old.pinned = true
+local pin_new = model.text_item("pinned new", 300)
+pin_new.pinned = true
+local free_new = model.text_item("free new", 400)
+local free_old = model.text_item("free old", 200)
+
+local mixed = { free_new, pin_old, free_old, pin_new }
+local sorted = model.sort_pinned(mixed)
+eq("sort_pinned count", #sorted, 4)
+eq("sort_pinned pinned first", sorted[1].title, "pinned new")
+eq("sort_pinned pinned by recency", sorted[2].title, "pinned old")
+eq("sort_pinned unpinned by recency", sorted[3].ts, 400)
+eq("sort_pinned old unpinned last", sorted[4].ts, 200)
+check("sort_pinned returns a new list", sorted ~= mixed)
+eq("sort_pinned leaves input alone", mixed[1].title, "free new")
+check("sort_pinned empty", #model.sort_pinned(nil) == 0)
+
+-- a pinned match outranks a better-scoring unpinned one
+local pin_small = model.text_item("needle", 100)
+pin_small.pinned = true
+local free_long = model.text_item("needle needle", 900)
+local pinned_first = model.filter({ free_long, pin_small }, "needle", weighted_score, 10)
+eq("pinned match wins over score", pinned_first[1].id, pin_small.id)
+
 io.write(string.format("%d checks, %d failures\n", checks, failures))
 os.exit(failures == 0 and 0 or 1)

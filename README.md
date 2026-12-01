@@ -44,24 +44,34 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
 | Up, Down | Move the selection |
 | Ctrl+1 | Show clipboard entries |
 | Ctrl+2 | Show gopass entries |
-| Ctrl+d | Remove the selected clipboard row |
+| Ctrl+p | Pin or unpin the selected clipboard row |
+| Ctrl+n | New gopass entry while the Passwords view is open |
+| Ctrl+d | Delete the selected row (clipboard immediately, password asks first) |
 | Esc | Close |
 
 ## Views
 
 - **Clipboard** holds text and images. Text rows show a one-line preview; images
   show a thumbnail in the right pane. Selecting a row previews it without copying.
+  Pinned rows stay at the top, are never trimmed off the list, and keep their pin
+  when the same text is copied again. Pins follow `persist_history`: with it off,
+  they last for the session.
 - **Passwords** lists gopass entry names. The right pane shows the entry path and
   a masked placeholder. A password is decrypted only when you press Enter, so the
-  preview never holds a secret.
+  preview never holds a secret. Ctrl+n opens an inline form that saves a new
+  entry with `gopass insert`; Ctrl+d asks for confirmation before `gopass rm`.
 
 ## How it works
 
 - The `history` service polls the clipboard once a second. Text lives in memory.
   Images are written to `images/` under the plugin data directory, capped at 20,
-  and deleted when they leave the list or the service stops.
+  and deleted when they leave the list or the service stops. Pinned entries are
+  exempt from both the entry cap and the image cap.
 - The `pick` panel lists gopass names with `gopass ls --flat`. It fetches a value
-  with `gopass show -o <name>` only when you activate that row.
+  with `gopass show -o <name>` only when you activate that row. A new entry is
+  written to the plugin data directory, inserted with `gopass insert` reading the
+  value from stdin, and the temporary file is always removed. The password never
+  appears in a command argument, a log, or a notification.
 - A value copied from gopass is suppressed from the history by digest. After
   `copy_clear_seconds` (default 45) the service clears the clipboard if it still
   holds that value. Set the setting to 0 to keep the value in the clipboard.
