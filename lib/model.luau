@@ -203,6 +203,18 @@ function M.delete_field(raw, key)
   return text
 end
 
+-- Replace the first line and keep the separator plus field body intact.
+function M.set_password(raw, password)
+  local text = (type(raw) == "string" and raw or ""):gsub("\r\n", "\n")
+  local value = tostring(password or "")
+  if text:match("^%-%-%-\n") then return value .. "\n" .. text end
+  local separator = text:find("\n%-%-%-\n", 1, false)
+  if separator then return value .. text:sub(separator) end
+  local tail = text:find("\n%-%-%-$", 1, false)
+  if tail then return value .. text:sub(tail) end
+  return value
+end
+
 local function folder_of(name)
   return name:match("^(.*)/[^/]+$") or ""
 end

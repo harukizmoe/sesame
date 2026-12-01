@@ -61,12 +61,13 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
   `gopass show -n` for the selected entry and stay cached, so opening the list
   never decrypts every entry. The password is revealed only on request. Ctrl+n
   or the New password button under the list opens an inline form with path,
-  password, and a field editor; `username` is the default field, and Add field
-  appends more key/value rows before saving. Ctrl+d or the Delete button asks
-  for confirmation before `gopass rm`. Each existing field can be edited with
-  its pencil button or deleted with its trash button after confirmation; other
-  fields and comments are left intact. Show password decrypts only on request
-  and hides the value after 15 seconds, on switching entries, and on close.
+  password, and an empty field editor; Add field appends key/value rows before
+  saving. Ctrl+d or the Delete button asks for confirmation before `gopass rm`.
+  Each existing field can be edited with its pencil button or deleted with its
+  trash button after confirmation; other fields and comments are left intact.
+  Change password rewrites the first line and keeps every field. Show password
+  decrypts only on request and hides the value after 15 seconds, on switching
+  entries, and on close.
 
 ## How it works
 

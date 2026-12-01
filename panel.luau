@@ -24,7 +24,7 @@ local data_dir = noctalia.pluginDataDir()
 if data_dir then
   for _, name in ipairs(noctalia.listDir(data_dir) or {}) do
     if name == "type.txt" or name == "new-secret.txt"
-      or name:match("^new%-secret%-") or name:match("^add%-field%-") then
+      or name:match("^new%-secret%-") or name:match("^add%-field%-") or name:match("^password%-") then
       noctalia.removeFile(data_dir .. "/" .. name)
     end
   end
@@ -42,6 +42,7 @@ local pending_select, pending_delete, delete_busy = nil, nil, false
 local create = { open = false, key = 0, path = "", value = "", error = "", focus = "path", busy = false, overwrite = false, fields = {}, field_seq = 0 }
 local field = { open = false, key = 0, mode = "add", target = nil, name = "", value = "", error = "", focus = "name", busy = false }
 local field_delete = nil
+local password_edit = { open = false, key = 0, value = "", error = "", busy = false }
 
 local render, refresh, request_delete
 
@@ -236,6 +237,7 @@ end
 
 local function reset_field()
   field = { open = false, key = field.key + 1, mode = "add", target = nil, name = "", value = "", error = "", focus = "name", busy = false }
+  password_edit = { open = false, key = password_edit.key + 1, value = "", error = "", busy = false }
   field_delete = nil
 end
 
@@ -258,6 +260,7 @@ end
 
 local function toggle_reveal(item)
   if item == nil or item.kind ~= "secret" then return end
+  if field.open or password_edit.open then return end
   if reveal_name == item.payload.name then hide_reveal() return end
   local cached = entry_cache[item.payload.name]
   if cached ~= nil and cached.password ~= "" then reveal(item, cached.password) return end
@@ -323,7 +326,7 @@ local function reset_create(is_open)
     busy = false,
     overwrite = false,
     field_seq = 1,
-    fields = { { id = 1, key = "username", value = "" } },
+    fields = { { id = 1, key = "", value = "" } },
   }
 end
 
@@ -517,10 +520,10 @@ end
 
 local function open_field(item, entry_field)
   if item == nil or item.kind ~= "secret" then return end
-  field_delete = nil
+  reset_field()
   field = {
     open = true,
-    key = field.key + 1,
+    key = field.key,
     mode = entry_field ~= nil and "edit" or "add",
     target = entry_field ~= nil and entry_field.key or nil,
     name = entry_field ~= nil and entry_field.key or "",
@@ -529,6 +532,48 @@ local function open_field(item, entry_field)
     focus = entry_field ~= nil and "value" or "name",
     busy = false,
   }
+  hide_reveal(false)
+  render()
+end
+
+local function save_password(item)
+  if password_edit.busy or item == nil or item.kind ~= "secret" then return end
+  if password_edit.value == "" then
+    password_edit.error = tr("panel.create_error_value")
+    render()
+    return
+  end
+  local name = item.payload.name
+  local value = password_edit.value
+  password_edit.busy = true
+  password_edit.error = ""
+  render()
+  run({ "gopass", "show", "-n", name }, function(result, ok)
+    if not ok then
+      password_edit.busy = false
+      password_edit.error = tr("panel.field.error_read")
+      render()
+      return
+    end
+    write_secret("password", name, model.set_password(result.stdout, value), function(changed, reason)
+      password_edit.busy = false
+      if changed then
+        entry_cache[name] = nil
+        reset_field()
+        noctalia.notify(tr("panel.title"), tr("panel.password.updated"))
+        load_entry(item, true)
+        return
+      end
+      password_edit.error = (reason == "start" or reason == "write" or reason == "save") and tr("panel.password.error_save") or reason
+      render()
+    end)
+  end)
+end
+
+local function open_password_edit(item)
+  if create.open or item == nil or item.kind ~= "secret" then return end
+  reset_field()
+  password_edit = { open = true, key = password_edit.key, value = "", error = "", busy = false }
   hide_reveal(false)
   render()
 end
@@ -783,7 +828,29 @@ local function field_pane(item)
   }, { key = "field-pane-" .. item.id .. "-" .. tostring(field.key), width = "100%", fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, title_color = colors.text })
 end
 
+local function password_edit_pane(item)
+  local fill, colors = card_style()
+  local fields = {
+    input("password-edit-" .. tostring(password_edit.key), password_edit.value, tr("panel.password.new_placeholder"), true,
+      function(value) password_edit.value = value end,
+      function(value)
+        password_edit.value = value
+        save_password(item)
+      end,
+      { enabled = not password_edit.busy, password = true }),
+    label(tr("panel.password.hint"), { fontSize = 11, color = colors.muted, maxLines = 2 }),
+  }
+  return form_pane(tr("panel.password.edit_title"), fields, password_edit.error, {
+    button(tr("panel.field.save"), function() save_password(item) end, { variant = "primary", enabled = not password_edit.busy, controlSize = "sm" }),
+    button(tr("panel.field.cancel"), function()
+      reset_field()
+      render()
+    end, { variant = "ghost", controlSize = "sm" }),
+  }, { key = "password-pane-" .. item.id .. "-" .. tostring(password_edit.key), width = "100%", fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, title_color = colors.text })
+end
+
 local function secret_fields(item)
+  if password_edit.open then return password_edit_pane(item) end
   if field.open then return field_pane(item) end
   local fill, colors = card_style()
   local entry = item.entry
@@ -848,6 +915,7 @@ local function secret_actions(item)
       button(tr("panel.type_secret"), function() activate_current("type") end, { glyph = "keyboard", flexGrow = 1, contentAlign = "start" }),
       button(revealed and tr("panel.hide") or tr("panel.reveal"), function() toggle_reveal(item) end, { glyph = revealed and "eye-off" or "eye", flexGrow = 1, contentAlign = "start" })
     ),
+    button(tr("panel.change_password"), function() open_password_edit(item) end, { glyph = "pencil", contentAlign = "start" }),
     button(tr("panel.delete_secret"), delete_current, { glyph = "trash", variant = "destructive", contentAlign = "start" }),
   }
   return col(children, { key = "secret-actions", flexGrow = 0, fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, gap = 10, align = "stretch" })
@@ -906,8 +974,7 @@ local function create_field_row(entry, index)
       end,
       { enabled = not create.busy },
       { flexGrow = 1 }),
-    input("create-field-value-" .. tostring(create.key) .. "-" .. tostring(id), entry.value,
-      entry.key == "username" and tr("panel.create.username") or tr("panel.field.value"),
+    input("create-field-value-" .. tostring(create.key) .. "-" .. tostring(id), entry.value, tr("panel.field.value"),
       create.focus == "value:" .. id,
       function(value) entry.value = value end,
       function(value)
@@ -969,7 +1036,7 @@ local function create_pane()
       function(value)
         create.value = value
         local first = create.fields[1]
-        create.focus = first ~= nil and ("value:" .. first.id) or nil
+        create.focus = first ~= nil and ("field:" .. first.id) or nil
         create.key = create.key + 1
         render()
       end,

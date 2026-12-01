@@ -122,8 +122,14 @@
       "error_duplicate": "Field names must be unique.",
       "delete_failed": "Could not delete the field."
     },
-    "create": {
-      "username": "Username (optional)"
+    "create": {},
+    "change_password": "Change password",
+    "password": {
+      "edit_title": "Change password",
+      "new_placeholder": "New password",
+      "hint": "Fields stay unchanged.",
+      "updated": "Password updated",
+      "error_save": "Could not write the password."
     }
   },
   "notify": {
