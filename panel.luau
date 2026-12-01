@@ -33,28 +33,6 @@ local refreshToken = 0
 
 local render -- defined below; rows and async callbacks call back into it
 
--- The panel surface is glass, but a translucent preview card lets the previous
--- image texture bleed through after the selection changes. Use an opaque tint
--- derived from the palette so the card reads as frosted glass without that
--- residue. Image previews keep the translucent fill.
-local function hex_channel(hex, index)
-  return tonumber(hex:sub(index, index + 1), 16) or 0
-end
-
-local function blend_roles(base_role, tint_role, amount)
-  local base = noctalia.getColor(base_role)
-  local tint = noctalia.getColor(tint_role)
-  if type(base) ~= "string" or type(tint) ~= "string" then
-    return base_role
-  end
-  local r = math.floor(hex_channel(base, 2) * (1 - amount) + hex_channel(tint, 2) * amount + 0.5)
-  local g = math.floor(hex_channel(base, 4) * (1 - amount) + hex_channel(tint, 4) * amount + 0.5)
-  local b = math.floor(hex_channel(base, 6) * (1 - amount) + hex_channel(tint, 6) * amount + 0.5)
-  return string.format("#%02x%02x%02x", r, g, b)
-end
-
-local CARD_FILL = blend_roles("surface", "on_surface_variant", 0.24)
-
 local function tr(key, subst)
   return noctalia.tr(key, subst)
 end
@@ -393,8 +371,8 @@ local function preview_body(item)
     image_children[1] = ui.image({
       key = "preview-image",
       path = image_path,
-      width = IMAGE_WIDTH,
-      height = IMAGE_HEIGHT,
+      width = is_image and IMAGE_WIDTH or 1,
+      height = is_image and IMAGE_HEIGHT or 1,
       fit = "contain",
       radius = 8,
     })
@@ -416,7 +394,7 @@ local function preview_body(item)
   return ui.column({
     key = "preview-card",
     flexGrow = 1,
-    fill = CARD_FILL,
+    fill = "surface_container/0.55",
     border = "outline_variant/0.25",
     borderWidth = 1,
     radius = 12,
@@ -496,7 +474,7 @@ local function preview_pane(item)
     return ui.column({
       key = "preview-empty",
       flexGrow = 1,
-      fill = CARD_FILL,
+      fill = "surface_container/0.55",
       border = "outline_variant/0.25",
       borderWidth = 1,
       radius = 12,
