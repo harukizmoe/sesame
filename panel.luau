@@ -33,6 +33,28 @@ local refreshToken = 0
 
 local render -- defined below; rows and async callbacks call back into it
 
+-- The panel surface is glass, but a translucent preview card lets the previous
+-- image texture bleed through after the selection changes. Use an opaque tint
+-- derived from the palette so the card reads as frosted glass without that
+-- residue. Image previews keep the translucent fill.
+local function hex_channel(hex, index)
+  return tonumber(hex:sub(index, index + 1), 16) or 0
+end
+
+local function blend_roles(base_role, tint_role, amount)
+  local base = noctalia.getColor(base_role)
+  local tint = noctalia.getColor(tint_role)
+  if type(base) ~= "string" or type(tint) ~= "string" then
+    return base_role
+  end
+  local r = math.floor(hex_channel(base, 2) * (1 - amount) + hex_channel(tint, 2) * amount + 0.5)
+  local g = math.floor(hex_channel(base, 4) * (1 - amount) + hex_channel(tint, 4) * amount + 0.5)
+  local b = math.floor(hex_channel(base, 6) * (1 - amount) + hex_channel(tint, 6) * amount + 0.5)
+  return string.format("#%02x%02x%02x", r, g, b)
+end
+
+local CARD_FILL = blend_roles("surface", "on_surface_variant", 0.24)
+
 local function tr(key, subst)
   return noctalia.tr(key, subst)
 end
@@ -394,15 +416,18 @@ local function preview_body(item)
   return ui.column({
     key = "preview-card",
     flexGrow = 1,
-    fill = "surface_container_high",
+    fill = CARD_FILL,
+    border = "outline_variant/0.25",
+    borderWidth = 1,
     radius = 12,
     padding = 14,
     align = "stretch",
   }, {
     ui.column({
       key = "preview-image-wrap",
-      visible = is_image,
       flexGrow = is_image and 1 or 0,
+      height = is_image and nil or 0,
+      clip = true,
       align = "center",
       justify = "center",
     }, image_children),
@@ -471,7 +496,9 @@ local function preview_pane(item)
     return ui.column({
       key = "preview-empty",
       flexGrow = 1,
-      fill = "surface_container_high",
+      fill = CARD_FILL,
+      border = "outline_variant/0.25",
+      borderWidth = 1,
       radius = 12,
       padding = 20,
       justify = "center",
@@ -543,13 +570,25 @@ render = function()
   panel.render(ui.row({ flexGrow = 1, gap = 14, align = "stretch" }, {
     ui.column({ width = LEFT_WIDTH, gap = 10, align = "stretch" }, {
       tabs,
-      ui.input({
-        key = "query_" .. tostring(inputKey),
-        value = query,
-        placeholder = source == "clip" and tr("panel.placeholder_clip") or tr("panel.placeholder_secret"),
-        focus = true,
-        onChange = "onQueryChange",
-        onSubmit = "onEnter",
+      ui.column({
+        fill = "on_surface/0.08",
+        radius = 8,
+        paddingH = 10,
+        paddingV = 5,
+        border = "outline_variant/0.35",
+        borderWidth = 1,
+        align = "stretch",
+      }, {
+        ui.input({
+          key = "query_" .. tostring(inputKey),
+          value = query,
+          placeholder = source == "clip" and tr("panel.placeholder_clip") or tr("panel.placeholder_secret"),
+          focus = true,
+          frameVisible = false,
+          controlSize = "sm",
+          onChange = "onQueryChange",
+          onSubmit = "onEnter",
+        }),
       }),
       list_body,
       ui.label({ text = tr("panel.hint"), fontSize = 10, color = "on_surface_variant", maxLines = 1 }),
