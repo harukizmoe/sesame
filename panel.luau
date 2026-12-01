@@ -13,11 +13,14 @@ local LEFT_WIDTH = 300
 local IMAGE_WIDTH = 560
 local IMAGE_HEIGHT = 420
 
--- The preview card is a light frost in both themes, so its content uses dark
--- text instead of the theme's on_surface, which is light in dark mode.
-local CARD_TEXT = "#2b2538"
-local CARD_MUTED = "#4d4560"
-local CARD_ACCENT = "#5b4b8a"
+-- The preview card follows the shell mode with fixed glass colors. Dark mode
+-- gets a dark card and white text. Light mode gets a light card and black text.
+local function card_style()
+  if noctalia.isDarkMode() then
+    return "#14121899", { text = "#f2eef7", muted = "#cfc8da", accent = "#cfbcff" }
+  end
+  return "#f2eef699", { text = "#1b1720", muted = "#4d4560", accent = "#5b4b8a" }
+end
 
 -- A typing run is short. Remove a leftover temp file from a reload.
 local dataDir = noctalia.pluginDataDir()
@@ -357,6 +360,7 @@ local function preview_title(item)
 end
 
 local function preview_body(item)
+  local card_fill, colors = card_style()
   local is_image = item.kind == "image"
   local is_text = item.kind == "text"
   local is_secret = item.kind == "secret"
@@ -387,20 +391,20 @@ local function preview_body(item)
   local text = is_text and item.payload.text or ""
   local shown = model.truncate(text, PREVIEW_CHARS)
   local text_children = {
-    ui.label({ text = shown, fontSize = 13, color = CARD_TEXT }),
+    ui.label({ text = shown, fontSize = 13, color = colors.text }),
   }
   if is_text and #shown < #text then
     text_children[#text_children + 1] = ui.label({
       text = tr("panel.truncated"),
       fontSize = 11,
-      color = CARD_MUTED,
+      color = colors.muted,
     })
   end
 
   return ui.column({
     key = "preview-card",
     flexGrow = 1,
-    fill = "on_surface/0.08",
+    fill = card_fill,
     border = "outline_variant/0.25",
     borderWidth = 1,
     radius = 12,
@@ -429,12 +433,12 @@ local function preview_body(item)
       justify = "center",
       gap = 8,
     }, {
-      ui.glyph({ name = "lock", size = 36, color = CARD_ACCENT }),
-      ui.label({ text = tr("panel.secret_hidden"), fontWeight = "medium", fontSize = 14, color = CARD_TEXT }),
+      ui.glyph({ name = "lock", size = 36, color = colors.accent }),
+      ui.label({ text = tr("panel.secret_hidden"), fontWeight = "medium", fontSize = 14, color = colors.text }),
       ui.label({
         text = tr("panel.secret_hint"),
         fontSize = 12,
-        color = CARD_MUTED,
+        color = colors.muted,
         textAlign = "center",
       }),
     }),
@@ -477,10 +481,11 @@ end
 
 local function preview_pane(item)
   if item == nil then
+    local card_fill, colors = card_style()
     return ui.column({
       key = "preview-empty",
       flexGrow = 1,
-      fill = "on_surface/0.08",
+      fill = card_fill,
       border = "outline_variant/0.25",
       borderWidth = 1,
       radius = 12,
@@ -489,12 +494,12 @@ local function preview_pane(item)
       align = "center",
       gap = 6,
     }, {
-      ui.glyph({ name = "search", size = 30, color = CARD_MUTED }),
-      ui.label({ text = tr("panel.preview_empty_title"), fontWeight = "medium", color = CARD_TEXT }),
+      ui.glyph({ name = "search", size = 30, color = colors.muted }),
+      ui.label({ text = tr("panel.preview_empty_title"), fontWeight = "medium", color = colors.text }),
       ui.label({
         text = tr("panel.preview_empty_hint"),
         fontSize = 12,
-        color = CARD_MUTED,
+        color = colors.muted,
         textAlign = "center",
       }),
     })
