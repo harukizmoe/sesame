@@ -148,6 +148,16 @@ eq("entry not plain", entry.plain, false)
 eq("entry username", model.field_by_key(entry.fields, "USERNAME"), "steam_alice")
 eq("entry missing field", model.field_by_key(entry.fields, "missing"), nil)
 
+local unicode_entry = model.parse_entry("pw\n---\n用户名: 张三\n邮箱: z@example.com\n")
+eq("unicode field count", #unicode_entry.fields, 2)
+eq("unicode key name", unicode_entry.fields[1].key, "用户名")
+eq("unicode name value", model.field_by_key(unicode_entry.fields, "用户名"), "张三")
+eq("unicode email value", model.field_by_key(unicode_entry.fields, "邮箱"), "z@example.com")
+
+local no_colon = model.parse_entry("pw\n---\nusername: alice\njust a line\nemail: a@b\n")
+eq("line without colon ignored", #no_colon.fields, 2)
+eq("line without colon keeps next field", model.field_by_key(no_colon.fields, "email"), "a@b")
+
 local plain_entry = model.parse_entry("onlypw\n")
 eq("plain password", plain_entry.password, "onlypw")
 eq("plain has no fields", #plain_entry.fields, 0)

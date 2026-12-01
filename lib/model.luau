@@ -91,8 +91,10 @@ function M.parse_entry(stdout)
   for line in body:gmatch("[^\n]+") do
     line = line:gsub("\r$", "")
     if line:match("^%s*$") == nil and line:match("^%s*#") == nil then
-      local key, value = line:match("^%s*([%w_%.%-]+)%s*:%s*(.*)$")
-      if key ~= nil then
+      -- Any non-empty name before the first colon, not just ASCII ones.
+      local key, value = line:match("^([^:\n]-):(.*)$")
+      key = key ~= nil and trim(key) or nil
+      if key ~= nil and key ~= "" then
         value = unquote(value)
         local lower = key:lower()
         local position = index[lower]
