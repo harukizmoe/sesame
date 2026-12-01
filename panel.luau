@@ -668,7 +668,7 @@ local function secret_actions(item)
       }),
     })
   end
-  local actions = {
+  children[#children + 1] = ui.row({ gap = 6, align = "stretch" }, {
     ui.button({
       text = tr("panel.copy_secret"),
       glyph = "copy",
@@ -685,6 +685,8 @@ local function secret_actions(item)
       contentAlign = "start",
       onClick = "onPasteSelected",
     }),
+  })
+  children[#children + 1] = ui.row({ gap = 6, align = "stretch" }, {
     ui.button({
       text = tr("panel.type_secret"),
       glyph = "keyboard",
@@ -701,18 +703,14 @@ local function secret_actions(item)
       contentAlign = "start",
       onClick = "onToggleReveal",
     }),
-    ui.button({
-      text = tr("panel.delete_secret"),
-      glyph = "trash",
-      variant = "destructive",
-      flexGrow = 1,
-      contentAlign = "start",
-      onClick = "onDeleteSelected",
-    }),
-  }
-  for _, action in ipairs(actions) do
-    children[#children + 1] = action
-  end
+  })
+  children[#children + 1] = ui.button({
+    text = tr("panel.delete_secret"),
+    glyph = "trash",
+    variant = "destructive",
+    contentAlign = "start",
+    onClick = "onDeleteSelected",
+  })
   return ui.column({
     key = "secret-actions",
     flexGrow = 0,
