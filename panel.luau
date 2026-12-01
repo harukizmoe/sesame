@@ -12,7 +12,7 @@ local CREATE_FIELD_LIMIT = 7
 local INSERT = 'gopass insert -f "$1" < "$2"; rc=$?; rm -f "$2"; exit $rc'
 
 local function card_style()
-  local fill = noctalia.isDarkMode() and "surface_variant/0.7" or "surface_variant/0.6"
+  local fill = noctalia.isDarkMode() and "surface_container_highest/0.7" or "surface_container_highest/0.6"
   return fill, { text = "on_surface", muted = "on_surface_variant", accent = "primary" }
 end
 

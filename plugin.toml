@@ -1,13 +1,13 @@
-id = "harukiz/sesame"
+id = "harukizmoe/sesame"
 name = "Sesame"
 version = "0.1.0"
-plugin_api = 33
-author = "harukiz"
+plugin_api = 43
+author = "harukizmoe"
 license = "MIT"
 icon = "key"
 description = "Search gopass entries and clipboard history from one panel."
-tags = ["password", "clipboard", "privacy", "productivity"]
-dependencies = ["gopass", "wl-clipboard", "wtype"]
+tags = ["panel", "privacy", "productivity", "utility"]
+dependencies = ["gopass", "wl-copy", "wl-paste", "wtype", "ydotool", "openssl", "file", "coreutils", "niri"]
 
 [[setting]]
 key = "history_limit"
