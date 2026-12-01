@@ -867,19 +867,30 @@ local function delete_confirm_row(item)
 end
 
 local function field_row(key, value, sensitive, copy_value, colors, row_id, on_edit, on_delete, reveal)
-  local children = {
-    col({
-      label(key, { fontSize = 10, color = colors.muted, maxLines = 1 }),
-      label(value, { fontSize = 12, fontFamily = "monospace", color = colors.text, maxLines = 1 }),
-    }, { gap = 1, flexGrow = 1 }),
-  }
+  local text_col = col({
+    label(key, { fontSize = 10, color = colors.muted, maxLines = 1 }),
+    label(value, { fontSize = 12, fontFamily = "monospace", color = colors.text, maxLines = 1 }),
+  }, { gap = 1, flexGrow = 1 })
+  local copy_icon = icon("copy", tr("panel.field.copy"), function() copy_field(copy_value, sensitive, key) end)
+  local edit_icon = on_edit ~= nil and icon("pencil", tr("panel.field.edit"), on_edit) or nil
+  local delete_icon = on_delete ~= nil and icon("trash", tr("panel.field.remove"), on_delete) or nil
+  -- Every row keeps three icon slots so the columns line up. The password row
+  -- reads edit, copy, eye; a custom field reads copy, edit, remove.
+  local icons
   if reveal ~= nil then
-    children[#children + 1] = icon(reveal.shown == true and "eye-off" or "eye",
-      tr(reveal.shown == true and "panel.hide" or "panel.reveal"), reveal.on_toggle)
+    icons = {
+      edit_icon,
+      copy_icon,
+      icon(reveal.shown == true and "eye-off" or "eye",
+        tr(reveal.shown == true and "panel.hide" or "panel.reveal"), reveal.on_toggle),
+    }
+  else
+    icons = { copy_icon, edit_icon, delete_icon }
   end
-  children[#children + 1] = icon("copy", tr("panel.field.copy"), function() copy_field(copy_value, sensitive, key) end)
-  if on_edit ~= nil then children[#children + 1] = icon("pencil", tr("panel.field.edit"), on_edit) end
-  if on_delete ~= nil then children[#children + 1] = icon("trash", tr("panel.field.remove"), on_delete) end
+  local children = { text_col }
+  for _, child in ipairs(icons) do
+    if child ~= nil then children[#children + 1] = child end
+  end
   return row(children, { key = row_id or ("row-field-" .. key), gap = 4, align = "center", fill = "on_surface/0.06", radius = 8, paddingH = 10, paddingV = 6 })
 end
 
@@ -1008,8 +1019,10 @@ local function secret_actions(item)
       button(tr("panel.copy_secret"), function() activate_current("copy") end, { glyph = "copy", variant = "primary", flexGrow = 1, contentAlign = "start" }),
       button(tr("panel.paste_secret"), function() activate_current("paste") end, { glyph = "clipboard", flexGrow = 1, contentAlign = "start" })
     ),
-    row({ button(tr("panel.type_secret"), function() activate_current("type") end, { glyph = "keyboard", flexGrow = 1, contentAlign = "start" }) }, { gap = 6, align = "stretch" }),
-    button(tr("panel.delete_secret"), delete_current, { glyph = "trash", variant = "destructive", contentAlign = "start" }),
+    pair(
+      button(tr("panel.type_secret"), function() activate_current("type") end, { glyph = "keyboard", flexGrow = 1, contentAlign = "start" }),
+      button(tr("panel.delete_secret"), delete_current, { glyph = "trash", variant = "destructive", flexGrow = 1, contentAlign = "start" })
+    ),
   }
   return col(children, { key = "secret-actions", flexGrow = 0, fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, gap = 10, align = "stretch" })
 end
