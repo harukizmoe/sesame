@@ -58,8 +58,10 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
   they last for the session.
 - **Passwords** lists gopass entry names. The right pane shows the entry path and
   a masked placeholder. A password is decrypted only when you press Enter, so the
-  preview never holds a secret. Ctrl+n opens an inline form that saves a new
-  entry with `gopass insert`; Ctrl+d asks for confirmation before `gopass rm`.
+  preview never holds a secret. Ctrl+n or the New password button under the
+  list opens an inline form that saves a new entry with `gopass insert`; Ctrl+d
+  or the Delete button asks for confirmation before `gopass rm`. Item actions
+  sit in a labeled bar under the preview.
 
 ## How it works
 

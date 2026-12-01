@@ -523,60 +523,49 @@ local function preview_body(item)
   })
 end
 
-local function preview_actions(item)
+local function preview_footer(item)
   local actions = {
     ui.button({
+      text = tr("panel.copy"),
       glyph = "copy",
-      variant = "secondary",
-      tooltip = tr("panel.copy"),
+      variant = "primary",
+      controlSize = "sm",
       onClick = "onCopySelected",
     }),
     ui.button({
+      text = tr("panel.paste"),
       glyph = "clipboard",
-      variant = "ghost",
-      tooltip = tr("panel.paste"),
+      variant = "secondary",
+      controlSize = "sm",
       onClick = "onPasteSelected",
     }),
   }
-  if item.source == "clip" then
-    actions[#actions + 1] = ui.button({
-      glyph = "pin-filled",
-      variant = item.pinned == true and "primary" or "ghost",
-      tooltip = item.pinned == true and tr("panel.unpin") or tr("panel.pin"),
-      onClick = "onPinSelected",
-    })
-  end
   if item.kind ~= "image" then
     actions[#actions + 1] = ui.button({
+      text = tr("panel.type"),
       glyph = "keyboard",
-      variant = "ghost",
-      tooltip = tr("panel.type"),
+      variant = "secondary",
+      controlSize = "sm",
       onClick = "onTypeSelected",
     })
   end
-  if item.source == "secret" then
+  if item.source == "clip" then
     actions[#actions + 1] = ui.button({
-      text = tr("panel.delete"),
-      glyph = "trash",
-      variant = "destructive",
+      text = item.pinned == true and tr("panel.unpin") or tr("panel.pin"),
+      glyph = "pin-filled",
+      variant = "secondary",
       controlSize = "sm",
-      onClick = "onDeleteSelected",
-    })
-  else
-    actions[#actions + 1] = ui.button({
-      glyph = "trash",
-      variant = "ghost",
-      tooltip = tr("panel.delete"),
-      onClick = "onDeleteSelected",
+      onClick = "onPinSelected",
     })
   end
   actions[#actions + 1] = ui.button({
-    glyph = "close",
-    variant = "ghost",
-    tooltip = tr("panel.close"),
-    onClick = "onClosePanel",
+    text = tr("panel.delete"),
+    glyph = "trash",
+    variant = "destructive",
+    controlSize = "sm",
+    onClick = "onDeleteSelected",
   })
-  return ui.row({ gap = 4, align = "center" }, actions)
+  return ui.row({ gap = 6, align = "center" }, actions)
 end
 
 local function delete_confirm_row(item)
@@ -644,13 +633,19 @@ local function preview_pane(item)
         ui.label({ text = preview_title(item), fontSize = 14, fontWeight = "bold", maxLines = 1 }),
         ui.label({ text = item_meta(item), fontSize = 11, color = "on_surface_variant", maxLines = 1 }),
       }),
-      preview_actions(item),
+      ui.button({
+        glyph = "close",
+        variant = "ghost",
+        tooltip = tr("panel.close"),
+        onClick = "onClosePanel",
+      }),
     }),
+    preview_body(item),
   }
   if item.kind == "secret" and pending_delete == item.payload.name then
     children[#children + 1] = delete_confirm_row(item)
   end
-  children[#children + 1] = preview_body(item)
+  children[#children + 1] = preview_footer(item)
 
   return ui.column({ key = "preview-" .. item.id, flexGrow = 1, gap = 10, align = "stretch" }, children)
 end
@@ -739,7 +734,7 @@ render = function()
     }, rows)
   end
 
-  local tab_children = {
+  local tabs = ui.row({ gap = 6, align = "center" }, {
     ui.button({
       text = tr("panel.tab.clipboard") .. "  " .. tostring(#clips),
       variant = source == "clip" and "primary" or "ghost",
@@ -752,57 +747,58 @@ render = function()
       controlSize = "sm",
       onClick = "onShowSecrets",
     }),
-    ui.spacer({ flexGrow = 1 }),
-  }
-  if source == "secret" then
-    tab_children[#tab_children + 1] = ui.button({
-      text = tr("panel.new"),
-      glyph = "plus",
-      variant = "secondary",
+  })
+
+  local search_box = ui.column({
+    fill = "on_surface/0.08",
+    radius = 8,
+    paddingH = 10,
+    paddingV = 5,
+    border = "outline_variant/0.35",
+    borderWidth = 1,
+    align = "stretch",
+  }, {
+    ui.input({
+      key = "query_" .. tostring(inputKey),
+      value = query,
+      placeholder = source == "clip" and tr("panel.placeholder_clip") or tr("panel.placeholder_secret"),
+      focus = not creating,
+      frameVisible = false,
       controlSize = "sm",
-      enabled = not creating,
-      onClick = "onNewSecret",
+      onChange = "onQueryChange",
+      onSubmit = "onEnter",
+    }),
+  })
+
+  local left_children = { tabs, search_box, list_body }
+  if source == "secret" then
+    left_children[#left_children + 1] = ui.row({ gap = 6, align = "center" }, {
+      ui.button({
+        text = tr("panel.new_secret"),
+        glyph = "plus",
+        variant = "secondary",
+        controlSize = "sm",
+        flexGrow = 1,
+        enabled = not creating,
+        onClick = "onNewSecret",
+      }),
+      ui.button({
+        glyph = "refresh",
+        variant = "ghost",
+        tooltip = tr("panel.refresh"),
+        onClick = "onRefresh",
+      }),
     })
   end
-  tab_children[#tab_children + 1] = ui.button({
-    glyph = "refresh",
-    variant = "ghost",
-    tooltip = tr("panel.refresh"),
-    onClick = "onRefresh",
+  left_children[#left_children + 1] = ui.label({
+    text = source == "clip" and tr("panel.hint_clip") or tr("panel.hint_secret"),
+    fontSize = 10,
+    color = "on_surface_variant",
+    maxLines = 1,
   })
-  local tabs = ui.row({ gap = 6, align = "center" }, tab_children)
 
   panel.render(ui.row({ flexGrow = 1, gap = 14, align = "stretch" }, {
-    ui.column({ width = LEFT_WIDTH, gap = 10, align = "stretch" }, {
-      tabs,
-      ui.column({
-        fill = "on_surface/0.08",
-        radius = 8,
-        paddingH = 10,
-        paddingV = 5,
-        border = "outline_variant/0.35",
-        borderWidth = 1,
-        align = "stretch",
-      }, {
-        ui.input({
-          key = "query_" .. tostring(inputKey),
-          value = query,
-          placeholder = source == "clip" and tr("panel.placeholder_clip") or tr("panel.placeholder_secret"),
-          focus = not creating,
-          frameVisible = false,
-          controlSize = "sm",
-          onChange = "onQueryChange",
-          onSubmit = "onEnter",
-        }),
-      }),
-      list_body,
-      ui.label({
-        text = source == "clip" and tr("panel.hint_clip") or tr("panel.hint_secret"),
-        fontSize = 10,
-        color = "on_surface_variant",
-        maxLines = 1,
-      }),
-    }),
+    ui.column({ width = LEFT_WIDTH, gap = 10, align = "stretch" }, left_children),
     ui.separator({ orientation = "vertical" }),
     ui.column({ flexGrow = 1, gap = 10, align = "stretch" }, {
       creating and source == "secret" and create_pane() or preview_pane(selected_item()),

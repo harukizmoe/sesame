@@ -52,7 +52,7 @@
     "empty_clipboard": "The clipboard history is empty.",
     "empty_hint": "Copy something to start the list.",
     "empty_secrets": "No gopass entries.",
-    "empty_secrets_hint": "Use New above, or add one with gopass insert.",
+    "empty_secrets_hint": "Use New password below, or add one with gopass insert.",
     "error_gopass": "gopass is not available.",
     "error_gopass_hint": "Install gopass and make sure the command is on PATH.",
     "deleted": "Clipboard entry removed",
@@ -86,7 +86,7 @@
     "create_error_exists": "{name} already exists. Save again to overwrite it.",
     "create_overwrite": "Overwrite",
     "create_error_loading": "Wait for the gopass list, then save again.",
-    "new": "New"
+    "new_secret": "New password"
   },
   "notify": {
     "read_failed": "Could not read gopass entry",

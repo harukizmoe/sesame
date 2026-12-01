@@ -52,7 +52,7 @@
     "empty_clipboard": "剪贴板历史是空的。",
     "empty_hint": "复制点东西就会出现在这里。",
     "empty_secrets": "gopass 里没有条目。",
-    "empty_secrets_hint": "点上方新建，或用 gopass insert 添加。",
+    "empty_secrets_hint": "点下方新建密码，或用 gopass insert 添加。",
     "error_gopass": "找不到 gopass。",
     "error_gopass_hint": "安装 gopass 并确认命令在 PATH 里。",
     "deleted": "已从剪贴板历史删除",
@@ -86,7 +86,7 @@
     "create_error_exists": "{name} 已存在。再按保存会覆盖原条目。",
     "create_overwrite": "覆盖保存",
     "create_error_loading": "请等 gopass 列表加载完成后再保存。",
-    "new": "新建"
+    "new_secret": "新建密码"
   },
   "notify": {
     "read_failed": "读取 gopass 条目失败",
