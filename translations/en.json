@@ -81,7 +81,9 @@
       "text": "{age}{size} · {lines} lines",
       "image_size": "{age} · {width}x{height}",
       "secret": "{folder} · gopass",
-      "secret_plain": "gopass"
+      "secret_plain": "gopass",
+      "secret_user": "{user} · {folder} · gopass",
+      "secret_user_plain": "{user} · gopass"
     },
     "create_error_exists": "{name} already exists. Save again to overwrite it.",
     "create_overwrite": "Overwrite",
@@ -93,8 +95,29 @@
     "delete_secret": "Delete entry",
     "reveal": "Show password",
     "hide": "Hide password",
-    "reveal_title": "Password value",
-    "reveal_hint": "Hides in 15 seconds"
+    "reveal_hint": "Hides in 15 seconds",
+    "fields": "Fields",
+    "password_label": "Password",
+    "field": {
+      "copy": "Copy field",
+      "copy_done": "{field} copied",
+      "loading": "Reading fields...",
+      "error": "Could not read fields: {error}",
+      "add": "Add field",
+      "add_title": "Add field",
+      "key": "Field name, e.g. steamid",
+      "value": "Field value",
+      "save": "Save",
+      "cancel": "Cancel",
+      "added": "{key} added",
+      "error_key": "Use letters, digits, dots, dashes, and underscores.",
+      "error_value": "The field value is empty.",
+      "error_read": "Could not read the entry.",
+      "error_save": "Could not write the field."
+    },
+    "create": {
+      "username": "Username (optional)"
+    }
   },
   "notify": {
     "read_failed": "Could not read gopass entry",

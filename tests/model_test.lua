@@ -140,5 +140,58 @@ local free_long = model.text_item("needle needle", 900)
 local pinned_first = model.filter({ free_long, pin_small }, "needle", weighted_score, 10)
 eq("pinned match wins over score", pinned_first[1].id, pin_small.id)
 
+-- multi-field gopass entries
+local entry = model.parse_entry("pw\n---\nusername: steam_alice\nsteamid: 76561198000000001\nemail: alice@example.com\nnote: 主账号\n")
+eq("entry password", entry.password, "pw")
+eq("entry field count", #entry.fields, 4)
+eq("entry not plain", entry.plain, false)
+eq("entry username", model.field_by_key(entry.fields, "USERNAME"), "steam_alice")
+eq("entry missing field", model.field_by_key(entry.fields, "missing"), nil)
+
+local plain_entry = model.parse_entry("onlypw\n")
+eq("plain password", plain_entry.password, "onlypw")
+eq("plain has no fields", #plain_entry.fields, 0)
+eq("plain flag", plain_entry.plain, true)
+
+local crlf_entry = model.parse_entry("pw\r\n---\r\nusername: x\r\n")
+eq("crlf password", crlf_entry.password, "pw")
+eq("crlf field", model.field_by_key(crlf_entry.fields, "username"), "x")
+
+local quoted_entry = model.parse_entry('pw\n---\nnote: "a: b"\nquote: \'it\'\n')
+eq("quoted colon value", model.field_by_key(quoted_entry.fields, "note"), "a: b")
+eq("single quoted value", model.field_by_key(quoted_entry.fields, "quote"), "it")
+
+local empty_body = model.parse_entry("pw\n---\n")
+eq("empty body password", empty_body.password, "pw")
+eq("empty body fields", #empty_body.fields, 0)
+eq("empty body not plain", empty_body.plain, false)
+
+local built = model.build_entry("pw", {
+  { key = "username", value = "alice" },
+  { key = "note", value = "a: b" },
+  { key = "note2", value = "中文" },
+})
+local built_parsed = model.parse_entry(built)
+eq("build roundtrip password", built_parsed.password, "pw")
+eq("build roundtrip username", model.field_by_key(built_parsed.fields, "username"), "alice")
+eq("build roundtrip colon", model.field_by_key(built_parsed.fields, "note"), "a: b")
+eq("build roundtrip chinese", model.field_by_key(built_parsed.fields, "note2"), "中文")
+eq("build without fields", model.build_entry("pw", {}), "pw")
+
+local appended = model.parse_entry(model.append_field("pw", "username", "alice"))
+eq("append password", appended.password, "pw")
+eq("append field", model.field_by_key(appended.fields, "username"), "alice")
+local appended2 = model.parse_entry(model.append_field("pw\n---\nusername: alice\n", "steamid", "123"))
+eq("append second count", #appended2.fields, 2)
+eq("append second value", model.field_by_key(appended2.fields, "steamid"), "123")
+
+local dup = model.parse_entry("pw\n---\nA: 1\na: 2\n")
+eq("duplicate key count", #dup.fields, 1)
+eq("duplicate key last wins", dup.fields[1].value, "2")
+
+local user_item = model.secret_item("personal/steam", { { key = "username", value = "steam_demo" } })
+eq("secret username", user_item.username, "steam_demo")
+check("secret search has username", string.find(user_item.search, "steam_demo", 1, true) ~= nil)
+
 io.write(string.format("%d checks, %d failures\n", checks, failures))
 os.exit(failures == 0 and 0 or 1)

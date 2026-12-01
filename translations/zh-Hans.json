@@ -81,7 +81,9 @@
       "text": "{age}{size} · {lines} 行",
       "image_size": "{age} · {width}x{height}",
       "secret": "{folder} · gopass",
-      "secret_plain": "gopass"
+      "secret_plain": "gopass",
+      "secret_user": "{user} · {folder} · gopass",
+      "secret_user_plain": "{user} · gopass"
     },
     "create_error_exists": "{name} 已存在。再按保存会覆盖原条目。",
     "create_overwrite": "覆盖保存",
@@ -93,8 +95,29 @@
     "delete_secret": "删除条目",
     "reveal": "显示密码",
     "hide": "隐藏密码",
-    "reveal_title": "密码值",
-    "reveal_hint": "15 秒后自动隐藏"
+    "reveal_hint": "15 秒后自动隐藏",
+    "fields": "字段",
+    "password_label": "密码",
+    "field": {
+      "copy": "复制字段",
+      "copy_done": "{field} 已复制",
+      "loading": "正在读取字段...",
+      "error": "字段读取失败：{error}",
+      "add": "添加字段",
+      "add_title": "添加字段",
+      "key": "字段名，例如 steamid",
+      "value": "字段值",
+      "save": "保存",
+      "cancel": "取消",
+      "added": "已添加 {key}",
+      "error_key": "字段名只能包含字母、数字、点、横线和下划线。",
+      "error_value": "字段值不能为空。",
+      "error_read": "无法读取条目。",
+      "error_save": "写入字段失败。"
+    },
+    "create": {
+      "username": "用户名（可选）"
+    }
   },
   "notify": {
     "read_failed": "读取 gopass 条目失败",

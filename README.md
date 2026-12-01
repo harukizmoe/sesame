@@ -58,11 +58,13 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
   they last for the session.
 - **Passwords** lists gopass entry names. The right pane shows the entry path and
   a masked placeholder. A password is decrypted only when you press Enter, so the
-  preview never holds a secret. Ctrl+n or the New password button under the
-  list opens an inline form that saves a new entry with `gopass insert`; Ctrl+d
-  or the Delete button asks for confirmation before `gopass rm`. Item actions
-  sit in a labeled bar under the preview. Show password decrypts only on
-  request and hides the value after 15 seconds, on switching entries, and on
+  preview shows the password masked plus every YAML field, each with its own
+  copy button. Fields load lazily for the selected entry and stay cached, so
+  opening the list never decrypts every entry. Ctrl+n or the New password
+  button under the list opens an inline form with an optional username; Ctrl+d
+  or the Delete button asks for confirmation before `gopass rm`. Add field
+  appends a single `key: value` line to the entry. Show password decrypts only
+  on request and hides the value after 15 seconds, on switching entries, and on
   close.
 
 ## How it works
