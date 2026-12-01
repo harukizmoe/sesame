@@ -36,7 +36,7 @@
     "image_missing": "The cached image is gone.",
     "truncated": "Preview cut. Copying still uses the full text.",
     "secret_hidden": "The password is not shown here",
-    "secret_hint": "Enter copies it. Double-click or Paste pastes it. Ctrl+Enter types it.",
+    "secret_hint": "The value is read only when you copy, paste, or type it. It is never shown here.",
     "copy": "Copy",
     "paste": "Paste",
     "pin": "Pin",
@@ -86,7 +86,11 @@
     "create_error_exists": "{name} already exists. Save again to overwrite it.",
     "create_overwrite": "Overwrite",
     "create_error_loading": "Wait for the gopass list, then save again.",
-    "new_secret": "New password"
+    "new_secret": "New password",
+    "copy_secret": "Copy password",
+    "paste_secret": "Paste password (clipboard)",
+    "type_secret": "Type password (keystrokes)",
+    "delete_secret": "Delete entry"
   },
   "notify": {
     "read_failed": "Could not read gopass entry",

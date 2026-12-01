@@ -441,7 +441,6 @@ local function preview_body(item)
   local card_fill, colors = card_style()
   local is_image = item.kind == "image"
   local is_text = item.kind == "text"
-  local is_secret = item.kind == "secret"
 
   local image_path = "assets/clear.png"
   local image_ok = false
@@ -503,23 +502,6 @@ local function preview_body(item)
       flexGrow = is_text and 1 or 0,
       align = "stretch",
     }, text_children),
-    ui.column({
-      key = "preview-secret-wrap",
-      visible = is_secret,
-      flexGrow = is_secret and 1 or 0,
-      align = "center",
-      justify = "center",
-      gap = 8,
-    }, {
-      ui.glyph({ name = "lock", size = 36, color = colors.accent }),
-      ui.label({ text = tr("panel.secret_hidden"), fontWeight = "medium", fontSize = 14, color = colors.text }),
-      ui.label({
-        text = tr("panel.secret_hint"),
-        fontSize = 12,
-        color = colors.muted,
-        textAlign = "center",
-      }),
-    }),
   })
 end
 
@@ -549,15 +531,13 @@ local function preview_footer(item)
       onClick = "onTypeSelected",
     })
   end
-  if item.source == "clip" then
-    actions[#actions + 1] = ui.button({
-      text = item.pinned == true and tr("panel.unpin") or tr("panel.pin"),
-      glyph = "pin-filled",
-      variant = "secondary",
-      controlSize = "sm",
-      onClick = "onPinSelected",
-    })
-  end
+  actions[#actions + 1] = ui.button({
+    text = item.pinned == true and tr("panel.unpin") or tr("panel.pin"),
+    glyph = "pin-filled",
+    variant = "secondary",
+    controlSize = "sm",
+    onClick = "onPinSelected",
+  })
   actions[#actions + 1] = ui.button({
     text = tr("panel.delete"),
     glyph = "trash",
@@ -601,6 +581,67 @@ local function delete_confirm_row(item)
   })
 end
 
+local function secret_actions(item)
+  local card_fill, colors = card_style()
+  return ui.column({
+    key = "secret-actions",
+    flexGrow = 0,
+    fill = card_fill,
+    border = "outline_variant/0.25",
+    borderWidth = 1,
+    radius = 12,
+    padding = 16,
+    gap = 10,
+    align = "stretch",
+  }, {
+    ui.row({ gap = 10, align = "center" }, {
+      ui.glyph({ name = "lock", size = 24, color = colors.accent }),
+      ui.column({ gap = 2, flexGrow = 1 }, {
+        ui.label({ text = tr("panel.secret_hidden"), fontWeight = "medium", fontSize = 14, color = colors.text }),
+        ui.label({
+          text = tr("panel.secret_hint"),
+          fontSize = 11,
+          color = colors.muted,
+          maxLines = 3,
+        }),
+      }),
+    }),
+    ui.separator({}),
+    ui.button({
+      text = tr("panel.copy_secret"),
+      glyph = "copy",
+      variant = "primary",
+      flexGrow = 1,
+      contentAlign = "start",
+      onClick = "onCopySelected",
+    }),
+    ui.button({
+      text = tr("panel.paste_secret"),
+      glyph = "clipboard",
+      variant = "secondary",
+      flexGrow = 1,
+      contentAlign = "start",
+      onClick = "onPasteSelected",
+    }),
+    ui.button({
+      text = tr("panel.type_secret"),
+      glyph = "keyboard",
+      variant = "secondary",
+      flexGrow = 1,
+      contentAlign = "start",
+      onClick = "onTypeSelected",
+    }),
+    ui.button({
+      text = tr("panel.delete_secret"),
+      glyph = "trash",
+      variant = "destructive",
+      flexGrow = 1,
+      contentAlign = "start",
+      onClick = "onDeleteSelected",
+    }),
+  })
+end
+
 local function preview_pane(item)
   if item == nil then
     local card_fill, colors = card_style()
@@ -640,12 +681,16 @@ local function preview_pane(item)
         onClick = "onClosePanel",
       }),
     }),
-    preview_body(item),
   }
-  if item.kind == "secret" and pending_delete == item.payload.name then
-    children[#children + 1] = delete_confirm_row(item)
+  if item.kind == "secret" then
+    children[#children + 1] = secret_actions(item)
+    if pending_delete == item.payload.name then
+      children[#children + 1] = delete_confirm_row(item)
+    end
+  else
+    children[#children + 1] = preview_body(item)
+    children[#children + 1] = preview_footer(item)
   end
-  children[#children + 1] = preview_footer(item)
 
   return ui.column({ key = "preview-" .. item.id, flexGrow = 1, gap = 10, align = "stretch" }, children)
 end
