@@ -36,7 +36,7 @@
     "image_missing": "The cached image is gone.",
     "truncated": "Preview cut. Copying still uses the full text.",
     "secret_hidden": "The password is not shown here",
-    "secret_hint": "The value is read only when you copy, paste, or type it. It is never shown here.",
+    "secret_hint": "Hidden by default. It hides after 15 seconds, on switching entries, or on close. Screenshots and screen sharing can still capture it.",
     "copy": "Copy",
     "paste": "Paste",
     "pin": "Pin",
@@ -90,7 +90,11 @@
     "copy_secret": "Copy password",
     "paste_secret": "Paste password (clipboard)",
     "type_secret": "Type password (keystrokes)",
-    "delete_secret": "Delete entry"
+    "delete_secret": "Delete entry",
+    "reveal": "Show password",
+    "hide": "Hide password",
+    "reveal_title": "Password value",
+    "reveal_hint": "Hides in 15 seconds"
   },
   "notify": {
     "read_failed": "Could not read gopass entry",

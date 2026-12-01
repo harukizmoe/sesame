@@ -61,7 +61,9 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
   preview never holds a secret. Ctrl+n or the New password button under the
   list opens an inline form that saves a new entry with `gopass insert`; Ctrl+d
   or the Delete button asks for confirmation before `gopass rm`. Item actions
-  sit in a labeled bar under the preview.
+  sit in a labeled bar under the preview. Show password decrypts only on
+  request and hides the value after 15 seconds, on switching entries, and on
+  close.
 
 ## How it works
 

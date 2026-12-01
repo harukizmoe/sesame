@@ -41,6 +41,10 @@ local loading = false
 local loadFailed = false
 local refreshToken = 0
 local clickedId = nil
+local REVEAL_MS = 15000
+local reveal_name = nil
+local reveal_value = nil
+local reveal_token = 0
 local creating = false
 local create_path = ""
 local create_value = ""
@@ -233,6 +237,42 @@ local function with_secret(name, callback)
   end)
 end
 
+local function hide_reveal(redraw)
+  reveal_token = reveal_token + 1
+  reveal_name = nil
+  reveal_value = nil
+  if redraw ~= false and isOpen then
+    render()
+  end
+end
+
+local function toggle_reveal(item)
+  if item == nil or item.kind ~= "secret" then
+    return
+  end
+  if reveal_name == item.payload.name then
+    hide_reveal()
+    return
+  end
+  local token = reveal_token + 1
+  reveal_token = token
+  reveal_name = nil
+  reveal_value = nil
+  with_secret(item.payload.name, function(value)
+    if token ~= reveal_token or not isOpen then
+      return
+    end
+    reveal_name = item.payload.name
+    reveal_value = value
+    render()
+    noctalia.runAsync({ "sleep", tostring(REVEAL_MS / 1000) }, function()
+      if token == reveal_token then
+        hide_reveal()
+      end
+    end)
+  end)
+end
+
 local function activate(item, action)
   if item == nil then
     return
@@ -271,6 +311,7 @@ local function delete_current()
     return
   end
   if item.source == "secret" then
+    hide_reveal(false)
     request_secret_delete(item.payload.name)
     return
   end
@@ -376,6 +417,9 @@ local function render_row(item, index)
       if clickedId == item.id then
         activate(item, "paste")
       else
+        if selected ~= index then
+          hide_reveal(false)
+        end
         clickedId = item.id
         selected = index
         render()
@@ -383,6 +427,7 @@ local function render_row(item, index)
     end,
     onHover = function(state)
       if state == "true" and selected ~= index then
+        hide_reveal(false)
         selected = index
         render()
       end
@@ -583,17 +628,8 @@ end
 
 local function secret_actions(item)
   local card_fill, colors = card_style()
-  return ui.column({
-    key = "secret-actions",
-    flexGrow = 0,
-    fill = card_fill,
-    border = "outline_variant/0.25",
-    borderWidth = 1,
-    radius = 12,
-    padding = 16,
-    gap = 10,
-    align = "stretch",
-  }, {
+  local revealed = reveal_name == item.payload.name and reveal_value ~= nil
+  local children = {
     ui.row({ gap = 10, align = "center" }, {
       ui.glyph({ name = "lock", size = 24, color = colors.accent }),
       ui.column({ gap = 2, flexGrow = 1 }, {
@@ -602,11 +638,37 @@ local function secret_actions(item)
           text = tr("panel.secret_hint"),
           fontSize = 11,
           color = colors.muted,
-          maxLines = 3,
+          maxLines = 4,
         }),
       }),
     }),
     ui.separator({}),
+  }
+  if revealed then
+    children[#children + 1] = ui.column({
+      key = "revealed-value",
+      fill = "on_surface/0.12",
+      radius = 8,
+      padding = 12,
+      gap = 6,
+      align = "stretch",
+    }, {
+      ui.row({ gap = 8, align = "center" }, {
+        ui.label({ text = tr("panel.reveal_title"), fontSize = 11, color = colors.muted }),
+        ui.spacer({ flexGrow = 1 }),
+        ui.label({ text = tr("panel.reveal_hint"), fontSize = 11, color = colors.muted }),
+      }),
+      ui.scroll({ height = 120, align = "stretch" }, {
+        ui.label({
+          text = reveal_value,
+          fontSize = 13,
+          fontFamily = "monospace",
+          color = colors.text,
+        }),
+      }),
+    })
+  end
+  local actions = {
     ui.button({
       text = tr("panel.copy_secret"),
       glyph = "copy",
@@ -632,6 +694,14 @@ local function secret_actions(item)
       onClick = "onTypeSelected",
     }),
     ui.button({
+      text = revealed and tr("panel.hide") or tr("panel.reveal"),
+      glyph = revealed and "eye-off" or "eye",
+      variant = "secondary",
+      flexGrow = 1,
+      contentAlign = "start",
+      onClick = "onToggleReveal",
+    }),
+    ui.button({
       text = tr("panel.delete_secret"),
       glyph = "trash",
       variant = "destructive",
@@ -639,7 +709,21 @@ local function secret_actions(item)
       contentAlign = "start",
       onClick = "onDeleteSelected",
     }),
-  })
+  }
+  for _, action in ipairs(actions) do
+    children[#children + 1] = action
+  end
+  return ui.column({
+    key = "secret-actions",
+    flexGrow = 0,
+    fill = card_fill,
+    border = "outline_variant/0.25",
+    borderWidth = 1,
+    radius = 12,
+    padding = 16,
+    gap = 10,
+    align = "stretch",
+  }, children)
 end
 
 local function preview_pane(item)
@@ -855,6 +939,7 @@ refresh = function()
   if not isOpen then
     return
   end
+  hide_reveal(false)
   loading = true
   loadFailed = false
   refreshToken = refreshToken + 1
@@ -1035,6 +1120,7 @@ local function open_create()
   createKey = createKey + 1
   inputKey = inputKey + 1
   pending_delete = nil
+  hide_reveal(false)
   render()
 end
 
@@ -1047,6 +1133,7 @@ local function cancel_create()
   create_focus = "path"
   create_overwrite = false
   inputKey = inputKey + 1
+  hide_reveal(false)
   render()
 end
 
@@ -1065,12 +1152,18 @@ function onOpen(context)
   create_value = ""
   create_overwrite = false
   pending_delete = nil
+  reveal_token = reveal_token + 1
+  reveal_name = nil
+  reveal_value = nil
   clips = normalize_history(noctalia.state.get("history"))
   refresh()
 end
 
 function onClose()
   isOpen = false
+  reveal_token = reveal_token + 1
+  reveal_name = nil
+  reveal_value = nil
 end
 
 function onQueryChange(value)
@@ -1078,6 +1171,7 @@ function onQueryChange(value)
   selected = 1
   clickedId = nil
   pending_delete = nil
+  hide_reveal(false)
   rebuild()
   render()
 end
@@ -1096,6 +1190,7 @@ local function show_source(next)
   create_error = ""
   create_overwrite = false
   pending_delete = nil
+  hide_reveal(false)
   visible = {}
   rebuild()
   render()
@@ -1135,6 +1230,10 @@ end
 
 function onPinSelected()
   toggle_pin()
+end
+
+function onToggleReveal()
+  toggle_reveal(selected_item())
 end
 
 function onConfirmDelete()
