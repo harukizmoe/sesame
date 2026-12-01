@@ -1,0 +1,71 @@
+# sesame - a gopass picker and clipboard history in one Noctalia panel.
+#
+# Open with:
+#   noctalia msg panel-toggle harukiz/sesame:pick
+#
+# The panel never keeps a secret: gopass entries are listed by name, and a value
+# is fetched only when the user activates one. Copied values are excluded from
+# the clipboard history by digest, and the clipboard is cleared after
+# `copy_clear_seconds` if it still holds that value.
+
+id = "harukiz/sesame"
+name = "Sesame"
+version = "0.1.0"
+plugin_api = 33
+author = "harukiz"
+license = "MIT"
+icon = "key"
+description = "Search gopass entries and clipboard history from one panel."
+tags = ["password", "clipboard", "privacy", "productivity"]
+dependencies = ["gopass", "wl-clipboard", "wtype"]
+
+[[setting]]
+key = "history_limit"
+type = "int"
+label_key = "settings.history_limit.label"
+description_key = "settings.history_limit.description"
+default = 200
+min = 10
+max = 2000
+
+[[setting]]
+key = "copy_clear_seconds"
+type = "int"
+label_key = "settings.copy_clear_seconds.label"
+description_key = "settings.copy_clear_seconds.description"
+default = 45
+min = 0
+max = 600
+
+[[setting]]
+key = "default_action"
+type = "select"
+label_key = "settings.default_action.label"
+description_key = "settings.default_action.description"
+default = "copy"
+options = [
+  { value = "copy", label_key = "settings.default_action.options.copy" },
+  { value = "type", label_key = "settings.default_action.options.type" },
+]
+
+[[setting]]
+key = "persist_history"
+type = "bool"
+label_key = "settings.persist_history.label"
+description_key = "settings.persist_history.description"
+default = false
+
+[[panel]]
+id = "pick"
+entry = "panel.luau"
+width = 640
+height = 560
+placement = "floating"
+position = "center"
+layer = "overlay"
+keyboard_focus = "exclusive"
+capture_keys = ["Up", "Down", "Ctrl+Return", "Ctrl+d"]
+
+[[service]]
+id = "history"
+entry = "service.luau"

@@ -1,0 +1,56 @@
+{
+  "settings": {
+    "history_limit": {
+      "label": "保留的剪贴板条数",
+      "description": "超过这个数量的旧条目会从列表里消失。"
+    },
+    "copy_clear_seconds": {
+      "label": "多少秒后清除复制的密码",
+      "description": "从 gopass 复制的密码在剪贴板里保留的秒数。0 表示不清除。"
+    },
+    "default_action": {
+      "label": "激活条目时",
+      "description": "点击或回车对选中条目执行的动作。",
+      "options": {
+        "copy": "复制到剪贴板",
+        "type": "输入到焦点窗口"
+      }
+    },
+    "persist_history": {
+      "label": "把剪贴板历史存到磁盘",
+      "description": "默认关闭。文件是插件数据目录里的明文，关闭此项时会被删除。"
+    }
+  },
+  "panel": {
+    "title": "Sesame",
+    "placeholder": "搜索密码与剪贴板",
+    "loading": "正在读取 gopass...",
+    "empty": "没有匹配项。",
+    "empty_hint": "复制点东西，或用 gopass insert 添加条目。",
+    "error_gopass": "找不到 gopass。",
+    "error_gopass_hint": "安装 gopass 并确认命令在 PATH 里。",
+    "refresh": "重新读取 gopass 条目",
+    "settings": "插件设置",
+    "count": "{visible} / {total}",
+    "hint": "回车复制  Ctrl+回车 输入  ↑↓ 选择  Ctrl+d 删除剪贴板项  Esc 关闭",
+    "source": {
+      "secret": "gopass"
+    },
+    "age": {
+      "now": "刚刚",
+      "minutes": "{count} 分钟前",
+      "hours": "{count} 小时前",
+      "days": "{count} 天前"
+    },
+    "deleted": "已从剪贴板历史删除"
+  },
+  "notify": {
+    "read_failed": "读取 gopass 条目失败",
+    "read_failed_body": "{name}：{error}",
+    "empty_secret": "gopass 条目是空的",
+    "copy_failed": "写入剪贴板失败",
+    "type_failed": "无法写入用于输入法的临时文件",
+    "clear_failed": "无法清空剪贴板",
+    "clear_failed_body": "刚复制的密码可能还留在剪贴板里。"
+  }
+}
