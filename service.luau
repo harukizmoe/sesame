@@ -1,21 +1,47 @@
 --!nonstrict
 -- Clipboard history, owned by exactly one writer: this service.
 --
+-- Text lives in memory unless `persist_history` is on. Images are cached as
+-- files in the plugin data directory and deleted when they leave the list or
+-- the service stops, so an image never outlives the session.
+--
 -- The panel publishes `history_delete` requests and `secret_digest` /
--- `secret_clear_at` when it copies a password; it never edits the list. State
--- values are plain tables copied between entries by the host.
+-- `secret_clear_at` when it copies a password; it never edits the list.
 
 local model = require("./lib/model.luau")
 
-local history = {} -- newest first: { text = string, ts = number }
+local IMAGE_LIMIT = 20
+local IMAGE_PROBE_MS = 2000
+
+local history = {} -- newest first: { text, ts } or { image = {...}, ts }
 local lastText = nil
+local lastImageHash = nil
+local lastImageProbe = 0
+local imageProbeBusy = false
 local limit = 200
 local persist = false
 local dataPath = nil
+local imageDir = nil
+
+local function drop_entry(index)
+  local entry = table.remove(history, index)
+  if entry ~= nil and entry.image ~= nil then
+    noctalia.removeFile(entry.image.path)
+  end
+end
 
 local function trim_to_limit()
   while #history > limit do
-    table.remove(history)
+    drop_entry(#history)
+  end
+  local images = 0
+  for i = #history, 1, -1 do
+    if history[i].image ~= nil then
+      images = images + 1
+      if images > IMAGE_LIMIT then
+        drop_entry(i)
+      end
+    end
   end
 end
 
@@ -23,7 +49,13 @@ local function save()
   if not persist or not dataPath then
     return
   end
-  local encoded = noctalia.json.encode(history)
+  local plain = {}
+  for _, entry in ipairs(history) do
+    if entry.text ~= nil then
+      plain[#plain + 1] = { text = entry.text, ts = entry.ts }
+    end
+  end
+  local encoded = noctalia.json.encode(plain)
   if not encoded then
     noctalia.log("sesame: could not encode history")
     return
@@ -37,7 +69,21 @@ end
 local function publish()
   local copy = {}
   for i, entry in ipairs(history) do
-    copy[i] = { text = entry.text, ts = entry.ts }
+    if entry.image ~= nil then
+      copy[i] = {
+        ts = entry.ts,
+        image = {
+          hash = entry.image.hash,
+          path = entry.image.path,
+          size = entry.image.size,
+          ext = entry.image.ext,
+          width = entry.image.width,
+          height = entry.image.height,
+        },
+      }
+    else
+      copy[i] = { text = entry.text, ts = entry.ts }
+    end
   end
   noctalia.state.set("history", copy)
 end
@@ -66,6 +112,21 @@ local function load_file()
     end
   end
   trim_to_limit()
+end
+
+local function clean_image_dir()
+  local dir = noctalia.pluginDataDir()
+  if not dir then
+    return
+  end
+  imageDir = dir .. "/images"
+  noctalia.mkdirAll(imageDir)
+  local files = noctalia.listDir(imageDir)
+  if files then
+    for _, name in ipairs(files) do
+      noctalia.removeFile(imageDir .. "/" .. name)
+    end
+  end
 end
 
 local function apply_config()
@@ -112,12 +173,13 @@ local function push(text, now)
     return
   end
   lastText = text
+  lastImageHash = nil
   if suppressed(text) then
     return
   end
   for i, entry in ipairs(history) do
     if entry.text == text then
-      table.remove(history, i)
+      drop_entry(i)
       break
     end
   end
@@ -125,6 +187,105 @@ local function push(text, now)
   trim_to_limit()
   publish()
   save()
+end
+
+local function push_image(image, now)
+  if lastImageHash == image.hash then
+    return
+  end
+  lastImageHash = image.hash
+  lastText = nil
+  for i, entry in ipairs(history) do
+    if entry.image ~= nil and entry.image.hash == image.hash then
+      drop_entry(i)
+      break
+    end
+  end
+  table.insert(history, 1, { image = image, ts = now })
+  trim_to_limit()
+  publish()
+  save()
+end
+
+local function image_type(types)
+  local available = {}
+  for line in (types or ""):gmatch("[^\r\n]+") do
+    available[line:gsub("%s+", "")] = true
+  end
+  for _, mime in ipairs({ "image/png", "image/jpeg", "image/webp" }) do
+    if available[mime] then
+      return mime
+    end
+  end
+  return nil
+end
+
+local function ext_for(mime)
+  if mime == "image/png" then
+    return "png"
+  elseif mime == "image/jpeg" then
+    return "jpg"
+  elseif mime == "image/webp" then
+    return "webp"
+  end
+  return nil
+end
+
+local function probe_image(now)
+  if imageDir == nil or imageProbeBusy or now - lastImageProbe < IMAGE_PROBE_MS then
+    return
+  end
+  imageProbeBusy = true
+  lastImageProbe = now
+  local accepted = noctalia.runAsync({ "wl-paste", "--list-types" }, function(types)
+    if types == nil or types.exitCode ~= 0 then
+      imageProbeBusy = false
+      return
+    end
+    local mime = image_type(types.stdout)
+    local ext = mime and ext_for(mime)
+    if ext == nil then
+      imageProbeBusy = false
+      return
+    end
+    local incoming = imageDir .. "/incoming-" .. tostring(now) .. "." .. ext
+    local script = 'wl-paste --type "$2" > "$1" && sha256sum "$1" && file --brief "$1"'
+    local started = noctalia.runAsync({ "sh", "-c", script, "sh", incoming, mime }, function(result)
+      imageProbeBusy = false
+      if result == nil or result.exitCode ~= 0 then
+        noctalia.removeFile(incoming)
+        return
+      end
+      local hash = (result.stdout or ""):match("^(%x+)")
+      if hash == nil then
+        noctalia.removeFile(incoming)
+        return
+      end
+      local final = imageDir .. "/" .. hash .. "." .. ext
+      if noctalia.fileExists(final) then
+        noctalia.removeFile(incoming)
+      elseif not noctalia.renameFile(incoming, final) then
+        noctalia.removeFile(incoming)
+        return
+      end
+      local info = noctalia.fileInfo(final)
+      local width, height = (result.stdout or ""):match("(%d+)%s*[xX]%s*(%d+)")
+      push_image({
+        hash = hash,
+        path = final,
+        ext = ext,
+        size = info and info.size or 0,
+        width = tonumber(width) or 0,
+        height = tonumber(height) or 0,
+      }, now)
+    end)
+    if not started then
+      imageProbeBusy = false
+    end
+  end)
+  if not accepted then
+    imageProbeBusy = false
+  end
 end
 
 -- Copying a password schedules this. If the clipboard still holds it, empty
@@ -155,8 +316,12 @@ noctalia.state.watch("history_delete", function(request)
     return
   end
   for i, entry in ipairs(history) do
-    if entry.ts == request.ts and entry.text == request.text then
-      table.remove(history, i)
+    local same_text = request.text ~= nil and entry.text == request.text
+    local same_image = request.image_hash ~= nil
+      and entry.image ~= nil
+      and entry.image.hash == request.image_hash
+    if same_text or same_image then
+      drop_entry(i)
       break
     end
   end
@@ -170,6 +335,18 @@ function onConfigChanged()
   publish()
 end
 
+function onExit(_signal, reason)
+  if reason ~= "reload" then
+    for _, entry in ipairs(history) do
+      if entry.image ~= nil then
+        noctalia.removeFile(entry.image.path)
+      end
+    end
+    history = {}
+  end
+end
+
+clean_image_dir()
 apply_config()
 noctalia.setUpdateInterval(1000)
 
@@ -182,5 +359,10 @@ publish()
 function update()
   local now = noctalia.nowMs()
   clear_secret(now)
-  push(noctalia.clipboardText(), now)
+  local text = noctalia.clipboardText()
+  if text ~= nil and text ~= "" then
+    push(text, now)
+  else
+    probe_image(now)
+  end
 end

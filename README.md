@@ -1,14 +1,14 @@
 # Sesame
 
-A Noctalia panel that lists gopass entries and clipboard history in one searchable
-list. Press Enter to copy the selected row, or Ctrl+Enter to type it into the
-focused window.
+A Noctalia panel that lists clipboard history and gopass entries in two separate
+views. The left pane filters the active view, the right pane previews the selected
+row. Enter copies the row, or Ctrl+Enter types it into the focused window.
 
 ## Requirements
 
 - Noctalia 5.6.0 or newer.
 - `gopass` on `PATH`, with a store under `~/.local/share/gopass/stores`.
-- `wl-clipboard` for the clipboard clear fallback.
+- `wl-clipboard` for image capture and the clipboard clear fallback.
 - `wtype` for the type action. `ydotool` works as a fallback.
 
 ## Install
@@ -36,25 +36,35 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
 
 | Key | Action |
 | --- | --- |
-| Type | Filter gopass names and clipboard text |
-| Enter | Activate the selected row (`copy` or `type`, see `default_action`) |
+| Type | Filter the active view |
+| Enter | Copy the selected row |
 | Ctrl+Enter | Type the selected value into the focused window |
 | Up, Down | Move the selection |
-| Ctrl+d | Remove the selected clipboard row from history |
+| Ctrl+1 | Show clipboard entries |
+| Ctrl+2 | Show gopass entries |
+| Ctrl+d | Remove the selected clipboard row |
 | Esc | Close |
+
+## Views
+
+- **Clipboard** holds text and images. Text rows show a one-line preview; images
+  show a thumbnail in the right pane. Selecting a row previews it without copying.
+- **Passwords** lists gopass entry names. The right pane shows the entry path and
+  a masked placeholder. A password is decrypted only when you press Enter, so the
+  preview never holds a secret.
 
 ## How it works
 
-- The `history` service polls `noctalia.clipboardText()` once a second, dedupes,
-  and publishes the list. It is the only writer.
+- The `history` service polls the clipboard once a second. Text lives in memory.
+  Images are written to `images/` under the plugin data directory, capped at 20,
+  and deleted when they leave the list or the service stops.
 - The `pick` panel lists gopass names with `gopass ls --flat`. It fetches a value
   with `gopass show -o <name>` only when you activate that row.
 - A value copied from gopass is suppressed from the history by digest. After
   `copy_clear_seconds` (default 45) the service clears the clipboard if it still
   holds that value. Set the setting to 0 to keep the value in the clipboard.
-- History lives in memory by default. `persist_history` writes
-  `history.json` in the plugin data directory as plain text. Turn it off to
-  delete the file.
+- History persists to disk only when `persist_history` is on. Only text is saved;
+  images never outlive the session.
 
 ## Settings
 
@@ -63,7 +73,7 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
 | `history_limit` | int | 200 | Clipboard entries kept |
 | `copy_clear_seconds` | int | 45 | Seconds before a copied password is cleared |
 | `default_action` | select | copy | Enter copies or types |
-| `persist_history` | bool | false | Save clipboard history to disk |
+| `persist_history` | bool | false | Save clipboard text history to disk |
 
 ## Development
 
@@ -73,3 +83,5 @@ lua5.4 tests/model_test.lua
 ```
 
 `lib/model.luau` is plain Lua so the test runs outside Noctalia.
+`assets/clear.png` is a transparent pixel used to clear the image preview slot
+when the selected row is not an image.

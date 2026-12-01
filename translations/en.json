@@ -23,32 +23,55 @@
   },
   "panel": {
     "title": "Sesame",
-    "placeholder": "Search passwords and clipboard",
+    "tab": {
+      "clipboard": "Clipboard",
+      "secrets": "Passwords"
+    },
+    "placeholder_clip": "Filter clipboard...",
+    "placeholder_secret": "Filter passwords...",
     "loading": "Reading gopass...",
-    "empty": "Nothing matches.",
-    "empty_hint": "Copy something, or add an entry with gopass insert.",
+    "image": "Image",
+    "text_item": "Text item",
+    "image_item": "Image item",
+    "image_missing": "The cached image is gone.",
+    "truncated": "Preview cut. Copying still uses the full text.",
+    "secret_hidden": "The password is not shown here",
+    "secret_hint": "Enter copies it. Ctrl+Enter types it into the focused window.",
+    "copy": "Copy",
+    "type": "Type",
+    "delete": "Delete",
+    "close": "Close",
+    "refresh": "Reload gopass entries",
+    "preview_empty_title": "Nothing selected",
+    "preview_empty_hint": "Pick a row on the left to see its preview.",
+    "empty_search": "Nothing matches.",
+    "empty_clipboard": "The clipboard history is empty.",
+    "empty_hint": "Copy something to start the list.",
+    "empty_secrets": "No gopass entries.",
+    "empty_secrets_hint": "Add one with gopass insert.",
     "error_gopass": "gopass is not available.",
     "error_gopass_hint": "Install gopass and make sure the command is on PATH.",
-    "refresh": "Reload gopass entries",
-    "settings": "Plugin settings",
-    "count": "{visible} of {total}",
-    "hint": "Enter copy  Ctrl+Enter type  Up/Down select  Ctrl+d remove clip  Esc close",
-    "source": {
-      "secret": "gopass"
-    },
+    "deleted": "Clipboard entry removed",
+    "hint": "Enter copy · Ctrl+Enter type · Ctrl+1/2 switch",
     "age": {
       "now": "just now",
-      "minutes": "{count}m",
-      "hours": "{count}h",
-      "days": "{count}d"
+      "minutes": "{count}m ago",
+      "hours": "{count}h ago",
+      "days": "{count}d ago"
     },
-    "deleted": "Clipboard entry removed"
+    "meta": {
+      "text": "{age}{size} · {lines} lines",
+      "image_size": "{age} · {width}x{height}",
+      "secret": "{folder} · gopass",
+      "secret_plain": "gopass"
+    }
   },
   "notify": {
     "read_failed": "Could not read gopass entry",
     "read_failed_body": "{name}: {error}",
     "empty_secret": "The gopass entry is empty",
     "copy_failed": "Could not write to the clipboard",
+    "image_copy_failed": "Could not copy the image",
     "type_failed": "Could not write the temporary file for typing",
     "clear_failed": "Could not clear the clipboard",
     "clear_failed_body": "The copied password may still be in the clipboard."

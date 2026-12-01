@@ -1,15 +1,17 @@
 --!nonstrict
--- Sesame picker: one list over gopass names and the clipboard history the
--- service publishes.
+-- Sesame picker: a two-pane list over clipboard entries and gopass names.
 --
 -- The panel holds no secret. A gopass value is fetched with `gopass show -o`
--- only after the user activates that row. A copied value is handed to the
--- service as a digest and a clear deadline, so the history skips it and the
--- clipboard can be emptied later.
+-- only after the user activates that row. Clipboard images are cached by the
+-- service and shown through `ui.image`; the preview never decrypts a secret.
 
 local model = require("./lib/model.luau")
 
 local MAX_RESULTS = 100
+local PREVIEW_CHARS = 6000
+local LEFT_WIDTH = 300
+local IMAGE_WIDTH = 560
+local IMAGE_HEIGHT = 420
 
 -- A typing run is short. Remove a leftover temp file from a reload.
 local dataDir = noctalia.pluginDataDir()
@@ -20,6 +22,7 @@ end
 local secrets = {}
 local clips = {}
 local visible = {}
+local source = "clip" -- "clip" | "secret"
 local query = ""
 local selected = 1
 local inputKey = 0
@@ -44,8 +47,12 @@ local function normalize_history(value)
     return list
   end
   for _, entry in ipairs(value) do
-    if type(entry) == "table" and type(entry.text) == "string" and type(entry.ts) == "number" then
-      list[#list + 1] = model.clip_item(entry.text, entry.ts)
+    if type(entry) == "table" and type(entry.ts) == "number" then
+      if type(entry.text) == "string" then
+        list[#list + 1] = model.text_item(entry.text, entry.ts)
+      elseif type(entry.image) == "table" and type(entry.image.path) == "string" then
+        list[#list + 1] = model.image_item(entry.image, entry.ts)
+      end
     end
   end
   return list
@@ -66,10 +73,14 @@ local function selected_item()
   return visible[selected]
 end
 
+local function source_items()
+  return source == "clip" and clips or secrets
+end
+
 local function rebuild()
   local previous = selected_item()
   local previousId = previous and previous.id or nil
-  visible = model.filter(secrets, clips, query, noctalia.fuzzyScore, MAX_RESULTS)
+  visible = model.filter(source_items(), query, noctalia.fuzzyScore, MAX_RESULTS)
   selected = 1
   if previousId then
     for i, item in ipairs(visible) do
@@ -109,6 +120,19 @@ local function copy_text(text, sensitive)
     write_secret_digest(text)
   end
   panel.close()
+end
+
+local function copy_image(item)
+  local mimes = { png = "image/png", jpg = "image/jpeg", webp = "image/webp" }
+  local mime = mimes[item.image.ext] or "image/png"
+  local script = 'wl-copy --type "$2" < "$1"'
+  noctalia.runAsync({ "sh", "-c", script, "sh", item.image.path, mime }, function(result)
+    if result == nil or result.exitCode ~= 0 then
+      notify_error(tr("notify.image_copy_failed"), tr("panel.image"))
+      return
+    end
+    panel.close()
+  end)
 end
 
 local function type_text(text)
@@ -153,7 +177,11 @@ local function activate(item, action)
     return
   end
   local chosen = action or noctalia.getConfig("default_action") or "copy"
-  if item.source == "clip" then
+  if item.kind == "image" then
+    copy_image(item)
+    return
+  end
+  if item.kind == "text" then
     if chosen == "type" then
       type_text(item.payload.text)
     else
@@ -174,40 +202,78 @@ local function activate_current(action)
   activate(selected_item(), action)
 end
 
-local function render_row(item, index)
-  local children = {
-    ui.glyph({
-      name = item.source == "secret" and "key" or "clipboard",
-      size = 16,
-      color = item.source == "secret" and "primary" or "on_surface_variant",
-    }),
-    ui.column({ gap = 2, flexGrow = 1 }, {
-      ui.label({
-        text = item.title,
-        maxLines = 1,
-        fontWeight = index == selected and "medium" or "regular",
-      }),
-      ui.label({
-        text = item.source == "secret"
-          and (item.subtitle ~= "" and item.subtitle or tr("panel.source.secret"))
-          or age_label(item.ts),
-        fontSize = 11,
-        color = "on_surface_variant",
-        maxLines = 1,
-      }),
-    }),
-  }
+local function delete_current()
+  local item = selected_item()
+  if item == nil or item.source ~= "clip" then
+    return
+  end
+  if item.kind == "image" then
+    noctalia.state.set("history_delete", { image_hash = item.image.hash })
+  else
+    noctalia.state.set("history_delete", { text = item.payload.text })
+  end
+  noctalia.notify(tr("panel.title"), tr("panel.deleted"))
+end
 
+local function label_for(item)
+  if item.kind == "image" then
+    return tr("panel.image")
+  end
+  return item.title
+end
+
+local function icon_for(item)
+  if item.kind == "image" then
+    return "photo"
+  elseif item.kind == "secret" then
+    return "key"
+  end
+  return "file-text"
+end
+
+local function item_meta(item)
+  if item.kind == "secret" then
+    if item.subtitle ~= "" then
+      return tr("panel.meta.secret", { folder = item.subtitle })
+    end
+    return tr("panel.meta.secret_plain")
+  end
+
+  local age = age_label(item.ts)
+  local prefix = age ~= "" and (age .. " · ") or ""
+  if item.kind == "image" then
+    local size = model.size_label(item.image.size)
+    local ext = string.upper(item.image.ext or "")
+    if (item.image.width or 0) > 0 and (item.image.height or 0) > 0 then
+      return tr("panel.meta.image_size", {
+        age = prefix .. size .. " · " .. ext,
+        width = tostring(item.image.width),
+        height = tostring(item.image.height),
+      })
+    end
+    return prefix .. size .. " · " .. ext
+  end
+  return tr("panel.meta.text", {
+    age = prefix,
+    size = model.size_label(#item.payload.text),
+    lines = tostring(model.line_count(item.payload.text)),
+  })
+end
+
+local function render_row(item, index)
   return ui.row({
     key = "row-" .. item.id,
     gap = 10,
     align = "center",
-    paddingH = 12,
-    paddingV = 9,
+    paddingH = 10,
+    paddingV = 8,
     radius = 8,
-    fill = index == selected and "primary/0.15" or nil,
+    fill = index == selected and "primary/0.18" or nil,
     onClick = function()
-      activate(item)
+      if selected ~= index then
+        selected = index
+        render()
+      end
     end,
     onHover = function(state)
       if state == "true" and selected ~= index then
@@ -215,24 +281,223 @@ local function render_row(item, index)
         render()
       end
     end,
+  }, {
+    ui.glyph({
+      name = icon_for(item),
+      size = 16,
+      color = item.kind == "secret" and "primary" or "on_surface_variant",
+    }),
+    ui.column({ gap = 1, flexGrow = 1 }, {
+      ui.label({
+        text = label_for(item),
+        maxLines = 1,
+        fontWeight = index == selected and "medium" or "regular",
+      }),
+      ui.label({
+        text = item_meta(item),
+        fontSize = 11,
+        color = "on_surface_variant",
+        maxLines = 1,
+      }),
+    }),
+  })
+end
+
+local function empty_list()
+  local title
+  local hint
+  if source == "secret" and loading then
+    title = tr("panel.loading")
+  elseif source == "secret" and loadFailed then
+    title = tr("panel.error_gopass")
+    hint = tr("panel.error_gopass_hint")
+  elseif query ~= "" then
+    title = tr("panel.empty_search")
+  elseif source == "clip" then
+    title = tr("panel.empty_clipboard")
+    hint = tr("panel.empty_hint")
+  else
+    title = tr("panel.empty_secrets")
+    hint = tr("panel.empty_secrets_hint")
+  end
+
+  local children = {
+    ui.label({ text = title, fontWeight = "medium", textAlign = "center" }),
+  }
+  if hint then
+    children[#children + 1] = ui.label({
+      text = hint,
+      fontSize = 11,
+      color = "on_surface_variant",
+      textAlign = "center",
+    })
+  end
+  return ui.column({
+    flexGrow = 1,
+    justify = "center",
+    align = "center",
+    gap = 4,
+    paddingH = 18,
   }, children)
 end
 
-local function empty_state()
-  if loading then
-    return ui.column({ flexGrow = 1, justify = "center", align = "center" }, {
-      ui.label({ text = tr("panel.loading"), color = "on_surface_variant" }),
+local function preview_title(item)
+  if item.kind == "image" then
+    return tr("panel.image_item")
+  elseif item.kind == "secret" then
+    return item.title
+  end
+  return tr("panel.text_item")
+end
+
+local function preview_body(item)
+  local is_image = item.kind == "image"
+  local is_text = item.kind == "text"
+  local is_secret = item.kind == "secret"
+
+  local image_path = "assets/clear.png"
+  local image_ok = false
+  if is_image then
+    image_ok = noctalia.fileExists(item.image.path)
+    if image_ok then
+      image_path = item.image.path
+    end
+  end
+
+  local image_children = {}
+  if is_image and not image_ok then
+    image_children[1] = ui.label({ text = tr("panel.image_missing"), color = "on_surface_variant" })
+  else
+    image_children[1] = ui.image({
+      key = "preview-image",
+      path = image_path,
+      width = IMAGE_WIDTH,
+      height = IMAGE_HEIGHT,
+      fit = "contain",
+      radius = 8,
     })
   end
-  if loadFailed then
-    return ui.column({ flexGrow = 1, justify = "center", align = "center", gap = 4 }, {
-      ui.label({ text = tr("panel.error_gopass"), fontWeight = "medium" }),
-      ui.label({ text = tr("panel.error_gopass_hint"), fontSize = 12, color = "on_surface_variant" }),
+
+  local text = is_text and item.payload.text or ""
+  local shown = model.truncate(text, PREVIEW_CHARS)
+  local text_children = {
+    ui.label({ text = shown, fontSize = 13 }),
+  }
+  if is_text and #shown < #text then
+    text_children[#text_children + 1] = ui.label({
+      text = tr("panel.truncated"),
+      fontSize = 11,
+      color = "on_surface_variant",
     })
   end
-  return ui.column({ flexGrow = 1, justify = "center", align = "center", gap = 4 }, {
-    ui.label({ text = tr("panel.empty"), fontWeight = "medium" }),
-    ui.label({ text = tr("panel.empty_hint"), fontSize = 12, color = "on_surface_variant" }),
+
+  return ui.column({
+    key = "preview-card",
+    flexGrow = 1,
+    fill = "surface_container_high",
+    radius = 12,
+    padding = 14,
+    align = "stretch",
+  }, {
+    ui.column({
+      key = "preview-image-wrap",
+      visible = is_image,
+      flexGrow = is_image and 1 or 0,
+      align = "center",
+      justify = "center",
+    }, image_children),
+    ui.scroll({
+      key = "preview-text-scroll",
+      visible = is_text,
+      flexGrow = is_text and 1 or 0,
+      align = "stretch",
+    }, text_children),
+    ui.column({
+      key = "preview-secret-wrap",
+      visible = is_secret,
+      flexGrow = is_secret and 1 or 0,
+      align = "center",
+      justify = "center",
+      gap = 8,
+    }, {
+      ui.glyph({ name = "lock", size = 36, color = "primary" }),
+      ui.label({ text = tr("panel.secret_hidden"), fontWeight = "medium", fontSize = 14 }),
+      ui.label({
+        text = tr("panel.secret_hint"),
+        fontSize = 12,
+        color = "on_surface_variant",
+        textAlign = "center",
+      }),
+    }),
+  })
+end
+
+local function preview_actions(item)
+  local actions = {
+    ui.button({
+      glyph = "copy",
+      variant = "secondary",
+      tooltip = tr("panel.copy"),
+      onClick = "onCopySelected",
+    }),
+  }
+  if item.kind ~= "image" then
+    actions[#actions + 1] = ui.button({
+      glyph = "keyboard",
+      variant = "ghost",
+      tooltip = tr("panel.type"),
+      onClick = "onTypeSelected",
+    })
+  end
+  if item.source == "clip" then
+    actions[#actions + 1] = ui.button({
+      glyph = "trash",
+      variant = "ghost",
+      tooltip = tr("panel.delete"),
+      onClick = "onDeleteSelected",
+    })
+  end
+  actions[#actions + 1] = ui.button({
+    glyph = "close",
+    variant = "ghost",
+    tooltip = tr("panel.close"),
+    onClick = "onClosePanel",
+  })
+  return ui.row({ gap = 4, align = "center" }, actions)
+end
+
+local function preview_pane(item)
+  if item == nil then
+    return ui.column({
+      key = "preview-empty",
+      flexGrow = 1,
+      fill = "surface_container_high",
+      radius = 12,
+      padding = 20,
+      justify = "center",
+      align = "center",
+      gap = 6,
+    }, {
+      ui.glyph({ name = "search", size = 30, color = "on_surface_variant" }),
+      ui.label({ text = tr("panel.preview_empty_title"), fontWeight = "medium" }),
+      ui.label({
+        text = tr("panel.preview_empty_hint"),
+        fontSize = 12,
+        color = "on_surface_variant",
+        textAlign = "center",
+      }),
+    })
+  end
+
+  return ui.column({ key = "preview-" .. item.id, flexGrow = 1, gap = 10, align = "stretch" }, {
+    ui.row({ align = "center", gap = 8 }, {
+      ui.column({ gap = 2, flexGrow = 1 }, {
+        ui.label({ text = preview_title(item), fontSize = 14, fontWeight = "bold", maxLines = 1 }),
+        ui.label({ text = item_meta(item), fontSize = 11, color = "on_surface_variant", maxLines = 1 }),
+      }),
+      preview_actions(item),
+    }),
+    preview_body(item),
   })
 end
 
@@ -242,40 +507,57 @@ render = function()
     rows[#rows + 1] = render_row(item, index)
   end
 
-  local body
+  local list_body
   if #rows == 0 then
-    body = empty_state()
+    list_body = empty_list()
   else
-    body = ui.scroll({
+    list_body = ui.scroll({
       flexGrow = 1,
-      gap = 4,
+      gap = 2,
       revealKey = selected_item() and ("row-" .. selected_item().id) or "",
     }, rows)
   end
 
-  local total = #secrets + #clips
+  local tabs = ui.row({ gap = 6, align = "center" }, {
+    ui.button({
+      text = tr("panel.tab.clipboard") .. "  " .. tostring(#clips),
+      variant = source == "clip" and "primary" or "ghost",
+      controlSize = "sm",
+      onClick = "onShowClipboard",
+    }),
+    ui.button({
+      text = tr("panel.tab.secrets") .. "  " .. tostring(#secrets),
+      variant = source == "secret" and "primary" or "ghost",
+      controlSize = "sm",
+      onClick = "onShowSecrets",
+    }),
+    ui.spacer({ flexGrow = 1 }),
+    ui.button({
+      glyph = "refresh",
+      variant = "ghost",
+      tooltip = tr("panel.refresh"),
+      onClick = "onRefresh",
+    }),
+  })
 
-  panel.render(ui.column({ flexGrow = 1, gap = 10, align = "stretch" }, {
-    ui.row({ align = "center", gap = 8 }, {
-      ui.label({ text = tr("panel.title"), fontSize = 16, fontWeight = "bold", flexGrow = 1 }),
-      ui.label({
-        text = tr("panel.count", { visible = tostring(#visible), total = tostring(total) }),
-        fontSize = 12,
-        color = "on_surface_variant",
+  panel.render(ui.row({ flexGrow = 1, gap = 14, align = "stretch" }, {
+    ui.column({ width = LEFT_WIDTH, gap = 10, align = "stretch" }, {
+      tabs,
+      ui.input({
+        key = "query_" .. tostring(inputKey),
+        value = query,
+        placeholder = source == "clip" and tr("panel.placeholder_clip") or tr("panel.placeholder_secret"),
+        focus = true,
+        onChange = "onQueryChange",
+        onSubmit = "onEnter",
       }),
-      ui.button({ glyph = "refresh", variant = "ghost", tooltip = tr("panel.refresh"), onClick = "onRefresh" }),
-      ui.button({ glyph = "settings", variant = "ghost", tooltip = tr("panel.settings"), onClick = "onOpenSettings" }),
+      list_body,
+      ui.label({ text = tr("panel.hint"), fontSize = 10, color = "on_surface_variant", maxLines = 1 }),
     }),
-    ui.input({
-      key = "query_" .. tostring(inputKey),
-      value = query,
-      placeholder = tr("panel.placeholder"),
-      focus = true,
-      onChange = "onQueryChange",
-      onSubmit = "onEnter",
+    ui.separator({ orientation = "vertical" }),
+    ui.column({ flexGrow = 1, gap = 10, align = "stretch" }, {
+      preview_pane(selected_item()),
     }),
-    body,
-    ui.label({ text = tr("panel.hint"), fontSize = 11, color = "on_surface_variant" }),
   }))
 end
 
@@ -312,6 +594,9 @@ local function refresh()
       for _, name in ipairs(model.parse_list(result.stdout)) do
         list[#list + 1] = model.secret_item(name)
       end
+      table.sort(list, function(a, b)
+        return a.title < b.title
+      end)
       secrets = list
     end
     rebuild()
@@ -322,6 +607,7 @@ end
 function onOpen(context)
   isOpen = true
   inputKey = inputKey + 1
+  source = "clip"
   query = type(context) == "string" and context or ""
   visible = {}
   selected = 1
@@ -340,8 +626,45 @@ function onQueryChange(value)
   render()
 end
 
+local function show_source(next)
+  if source == next then
+    return
+  end
+  source = next
+  query = ""
+  inputKey = inputKey + 1
+  selected = 1
+  visible = {}
+  rebuild()
+  render()
+end
+
+function onShowClipboard()
+  show_source("clip")
+end
+
+function onShowSecrets()
+  show_source("secret")
+end
+
 function onEnter()
   activate_current(nil)
+end
+
+function onCopySelected()
+  activate_current("copy")
+end
+
+function onTypeSelected()
+  activate_current("type")
+end
+
+function onDeleteSelected()
+  delete_current()
+end
+
+function onClosePanel()
+  panel.close()
 end
 
 function onKey(chord, pressed)
@@ -361,20 +684,16 @@ function onKey(chord, pressed)
   elseif chord == "Ctrl+Return" then
     activate_current("type")
   elseif chord == "Ctrl+d" then
-    local item = selected_item()
-    if item ~= nil and item.source == "clip" then
-      noctalia.state.set("history_delete", { ts = item.ts, text = item.payload.text })
-      noctalia.notify(tr("panel.title"), tr("panel.deleted"))
-    end
+    delete_current()
+  elseif chord == "Ctrl+1" then
+    show_source("clip")
+  elseif chord == "Ctrl+2" then
+    show_source("secret")
   end
 end
 
 function onRefresh()
   refresh()
-end
-
-function onOpenSettings()
-  noctalia.openSettings()
 end
 
 function onIpc(event, _payload)

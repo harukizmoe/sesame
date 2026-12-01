@@ -58,13 +58,13 @@ default = false
 [[panel]]
 id = "pick"
 entry = "panel.luau"
-width = 640
-height = 560
+width = 980
+height = 640
 placement = "floating"
 position = "center"
 layer = "overlay"
 keyboard_focus = "exclusive"
-capture_keys = ["Up", "Down", "Ctrl+Return", "Ctrl+d"]
+capture_keys = ["Up", "Down", "Ctrl+Return", "Ctrl+d", "Ctrl+1", "Ctrl+2"]
 
 [[service]]
 id = "history"

@@ -36,61 +36,81 @@ eq("preview trims", model.preview("   padded   "), "padded")
 check("preview truncates", #model.preview(string.rep("x", 500)) <= 124)
 eq("preview keeps utf8 whole", model.preview("密码密码密码", 2), "密码...")
 
+-- truncate
+eq("truncate keeps short text", model.truncate("abc", 10), "abc")
+eq("truncate cuts", model.truncate("abcdef", 3), "abc")
+eq("truncate keeps utf8 whole", model.truncate("密码密码", 2), "密码")
+
 -- age
 eq("age now", model.age(1000, 1500).key, "now")
 eq("age minutes", model.age(1000, 1000 + 5 * 60000).count, 5)
 eq("age hours", model.age(0, 3 * 3600000).key, "hours")
 eq("age days", model.age(0, 3 * 86400000).key, "days")
 
--- filter
-local secrets = {
-  model.secret_item("agent/github"),
-  model.secret_item("personal/bank"),
-  model.secret_item("agent/router"),
-}
-local clips = {
-  model.clip_item("first clip", 3000),
-  model.clip_item("second clip", 2000),
-  model.clip_item("third clip", 1000),
-}
+-- labels
+eq("size bytes", model.size_label(500), "500 B")
+eq("size kb", model.size_label(1536), "1.5 KB")
+eq("size mb", model.size_label(2 * 1024 * 1024), "2.0 MB")
+eq("line count one", model.line_count("a"), 1)
+eq("line count three", model.line_count("a\nb\nc"), 3)
 
-local function substring_score(pattern, text)
-  if string.find(string.lower(text), string.lower(pattern), 1, true) then
+-- items
+local secret = model.secret_item("agent/github")
+eq("secret kind", secret.kind, "secret")
+eq("secret source", secret.source, "secret")
+eq("secret folder", secret.subtitle, "agent")
+
+local text = model.text_item("first clip", 3000)
+eq("text kind", text.kind, "text")
+eq("text title", text.title, "first clip")
+
+local image = model.image_item({ hash = "abc", path = "/tmp/a.png", size = 10, ext = "png", width = 5, height = 6 }, 4000)
+eq("image kind", image.kind, "image")
+eq("image id", image.id, "img:abc")
+
+local function substring_score(pattern, corpus)
+  if string.find(string.lower(corpus), string.lower(pattern), 1, true) then
     return 1
   end
   return nil
 end
 
-local empty = model.filter(secrets, clips, "", substring_score, 4)
-eq("empty query caps", #empty, 4)
-eq("empty query clips first", empty[1].source, "clip")
-eq("empty query clip order", empty[1].title, "first clip")
-eq("empty query continues with secrets", empty[4].source, "secret")
+local clips = {
+  model.text_item("first clip", 3000),
+  model.text_item("second clip", 2000),
+  model.text_item("third clip", 1000),
+}
 
-local matched = model.filter(secrets, clips, "bank", substring_score, 10)
+local empty = model.filter(clips, "", substring_score, 2)
+eq("empty query caps", #empty, 2)
+eq("empty query keeps order", empty[1].title, "first clip")
+
+local matched = model.filter({ secret, model.secret_item("personal/bank") }, "bank", substring_score, 10)
 eq("secret match count", #matched, 1)
 eq("secret match title", matched[1].title, "personal/bank")
 
 local long_payload = string.rep("a", 200) .. " needle"
-local deep = { model.clip_item(long_payload, 4000) }
-local deep_match = model.filter({}, deep, "needle", substring_score, 10)
-eq("clip matches past the preview", #deep_match, 1)
+local deep = { model.text_item(long_payload, 4000) }
+eq("text matches past the preview", #model.filter(deep, "needle", substring_score, 10), 1)
 
-local function weighted_score(pattern, text)
-  if string.find(string.lower(text), string.lower(pattern), 1, true) then
-    return #text
+eq("image matches its label", #model.filter({ image }, "图片", substring_score, 10), 1)
+eq("image matches image keyword", #model.filter({ image }, "screenshot", substring_score, 10), 1)
+
+local function weighted_score(pattern, corpus)
+  if string.find(string.lower(corpus), string.lower(pattern), 1, true) then
+    return #corpus
   end
   return nil
 end
-local ranked = model.filter({ model.secret_item("a-key") }, {
-  model.clip_item("short-key", 100),
-  model.clip_item("much-longer-key-here", 200),
+local ranked = model.filter({
+  model.text_item("short-key", 100),
+  model.text_item("much-longer-key-here", 200),
 }, "key", weighted_score, 10)
 eq("score wins over recency", ranked[1].title, "much-longer-key-here")
 
-local tie = model.filter({}, {
-  model.clip_item("same", 100),
-  model.clip_item("same", 200),
+local tie = model.filter({
+  model.text_item("same", 100),
+  model.text_item("same", 200),
 }, "same", substring_score, 10)
 eq("tie broken by recency", tie[1].ts, 200)
 

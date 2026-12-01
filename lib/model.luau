@@ -1,8 +1,8 @@
 --!nonstrict
--- Pure item model: gopass names and clipboard text become one kind of list row.
---
--- Nothing here touches the host beyond the scorer passed to `filter`, so the
--- module also runs under plain Lua 5.4 for the unit test.
+-- Pure item model: clipboard text, clipboard images, and gopass names share
+-- one row type with a `kind` discriminator. Nothing here touches the host
+-- beyond the scorer passed to `filter`, so the module also runs under plain
+-- Lua 5.4 for the unit test.
 
 local M = {}
 
@@ -66,20 +66,37 @@ function M.secret_item(name)
   return {
     id = "secret:" .. name,
     source = "secret",
+    kind = "secret",
     title = name,
     subtitle = folder_of(name),
+    search = name,
     payload = { name = name },
   }
 end
 
-function M.clip_item(text, ts)
+function M.text_item(text, ts)
   return {
     id = "clip:" .. tostring(ts) .. ":" .. tostring(M.hash(text)),
     source = "clip",
+    kind = "text",
     title = M.preview(text),
     subtitle = "",
     ts = ts,
     payload = { text = text },
+  }
+end
+
+function M.image_item(image, ts)
+  return {
+    id = "img:" .. tostring(image.hash),
+    source = "clip",
+    kind = "image",
+    title = "",
+    subtitle = "",
+    keywords = "image picture screenshot 图片 截图",
+    ts = ts,
+    image = image,
+    payload = { image = image },
   }
 end
 
@@ -103,25 +120,55 @@ function M.age(ts, now)
   return { key = "days", count = math.floor(hours / 24) }
 end
 
--- Merge and rank. With an empty query, recent clips come before gopass names.
--- `score(pattern, text)` returns a number for a match and nil otherwise.
-function M.filter(secrets, clips, query, score, limit)
+-- Cut to a character budget without splitting a UTF-8 sequence.
+function M.truncate(text, maxChars)
+  if type(text) ~= "string" then
+    return ""
+  end
+  if maxChars == nil or #text <= maxChars then
+    return text
+  end
+  if utf8 and utf8.offset then
+    local boundary = utf8.offset(text, maxChars + 1)
+    if boundary then
+      return text:sub(1, boundary - 1)
+    end
+  end
+  return text:sub(1, maxChars)
+end
+
+function M.size_label(bytes)
+  local value = tonumber(bytes) or 0
+  if value < 1024 then
+    return tostring(math.floor(value)) .. " B"
+  end
+  if value < 1024 * 1024 then
+    return string.format("%.1f KB", value / 1024)
+  end
+  return string.format("%.1f MB", value / (1024 * 1024))
+end
+
+function M.line_count(text)
+  if type(text) ~= "string" or text == "" then
+    return 0
+  end
+  local count = 1
+  for _ in text:gmatch("\n") do
+    count = count + 1
+  end
+  return count
+end
+
+-- Rank one list. With an empty query the caller's order is kept. `score`
+-- returns a number for a match and nil otherwise.
+function M.filter(items, query, score, limit)
   local max = limit or 100
-  local out = {}
   local text = trim(query or "")
+  local out = {}
 
   if text == "" then
-    for _, item in ipairs(clips or {}) do
-      out[#out + 1] = item
-      if #out >= max then
-        return out
-      end
-    end
-    for _, item in ipairs(secrets or {}) do
-      out[#out + 1] = item
-      if #out >= max then
-        return out
-      end
+    for i = 1, math.min(#(items or {}), max) do
+      out[i] = items[i]
     end
     return out
   end
@@ -141,12 +188,12 @@ function M.filter(secrets, clips, query, score, limit)
     end
   end
 
-  for _, item in ipairs(secrets or {}) do
+  for _, item in ipairs(items or {}) do
     consider(item, item.title)
-  end
-  for _, item in ipairs(clips or {}) do
-    consider(item, item.title)
-    if item.payload and item.payload.text then
+    consider(item, item.subtitle)
+    consider(item, item.search)
+    consider(item, item.keywords)
+    if item.payload then
       consider(item, item.payload.text)
     end
   end
@@ -164,7 +211,10 @@ function M.filter(secrets, clips, query, score, limit)
     if ats ~= bts then
       return ats > bts
     end
-    return a.item.title < b.item.title
+    if a.item.title ~= b.item.title then
+      return a.item.title < b.item.title
+    end
+    return a.item.id < b.item.id
   end)
 
   for i = 1, math.min(#ranked, max) do
