@@ -1,6 +1,4 @@
 --!nonstrict
--- Sesame picker: clipboard history and gopass entries in one panel.
--- Gopass fields load for the selected row only; values stay local.
 
 local model = require("./lib/model.luau")
 
@@ -123,12 +121,17 @@ local function close_and_paste(paste, focus)
   if paste then paste_after_close(focus) end
 end
 
-local function copy_text(text, sensitive, paste, focus)
-  if not noctalia.copyToClipboard(text, "text/plain") then
+local function copy(value, mime, sensitive)
+  if not noctalia.copyToClipboard(value, mime) then
     notify_error(tr("notify.copy_failed"), tr("panel.title"))
-    return
+    return false
   end
-  if sensitive then write_secret_digest(text) end
+  if sensitive then write_secret_digest(value) end
+  return true
+end
+
+local function copy_text(text, sensitive, paste, focus)
+  if not copy(text, "text/plain", sensitive) then return end
   close_and_paste(paste, focus)
 end
 
@@ -228,11 +231,7 @@ end
 
 local function copy_field(value, sensitive, label)
   if type(value) ~= "string" or value == "" then return end
-  if not noctalia.copyToClipboard(value, "text/plain") then
-    notify_error(tr("notify.copy_failed"), tr("panel.title"))
-    return
-  end
-  if sensitive then write_secret_digest(value) end
+  if not copy(value, "text/plain", sensitive) then return end
   noctalia.notify(tr("panel.title"), tr("panel.field.copy_done", { field = label }))
 end
 
@@ -240,7 +239,6 @@ local function reset_field()
   field = { open = false, key = field.key + 1, mode = "add", target = nil, name = "", value = "", reveal = false, error = "", focus = "name", busy = false }
   password_edit = { open = false, key = password_edit.key + 1, value = "", reveal = false, error = "", busy = false }
   field_delete = nil
-  -- A closed form must not take a generation that is still running.
   generating, gen_token = false, gen_token + 1
 end
 
@@ -348,6 +346,27 @@ local function write_secret(prefix, name, content, done)
   end)
 end
 
+local function create_error(key)
+  create.error = tr(key)
+  render()
+end
+
+local function save_error(reason, key)
+  return (reason == "start" or reason == "write" or reason == "save") and tr(key) or reason
+end
+
+local function write_entry(name, prefix, mutate, done)
+  run({ "gopass", "show", "-n", name }, function(result, ok)
+    if not ok then done(false, "read") return end
+    write_secret(prefix, name, mutate(result.stdout), done)
+  end)
+end
+
+local function field_error(key)
+  field.error = tr(key)
+  render()
+end
+
 local function save_created()
   if create.busy then return end
   local name = trim(create.path)
@@ -355,34 +374,20 @@ local function save_created()
   for segment in name:gmatch("[^/]+") do
     if segment == ".." then bad_name = true end
   end
-  if bad_name then
-    create.error = tr("panel.create_error_path")
-    render()
-    return
-  end
-  if create.value == "" then
-    create.error = tr("panel.create_error_value")
-    render()
-    return
-  end
-  if loading or load_failed then
-    create.error = tr("panel.create_error_loading")
-    render()
-    return
-  end
+  if bad_name then create_error("panel.create_error_path") return end
+  if create.value == "" then create_error("panel.create_error_value") return end
+  if loading or load_failed then create_error("panel.create_error_loading") return end
   local fields = {}
   local seen = {}
   for _, row in ipairs(create.fields) do
     local key = trim(row.key)
     if row.value ~= "" then
       if key == "" or key:match("^[%w_%.%-]+$") == nil then
-        create.error = tr("panel.field.error_key")
-        render()
+        create_error("panel.field.error_key")
         return
       end
       if seen[key:lower()] then
-        create.error = tr("panel.field.error_duplicate")
-        render()
+        create_error("panel.field.error_duplicate")
         return
       end
       seen[key:lower()] = true
@@ -391,7 +396,6 @@ local function save_created()
   end
 
   local content = model.build_entry(create.value, fields)
-  -- Only a key carries a marker; a password entry looks exactly as it does today.
   if create.kind == "key" then content = model.append_field(content, "kind", "key") end
 
   local function insert_created()
@@ -451,22 +455,13 @@ end
 local function save_field(item)
   if field.busy or item == nil or item.kind ~= "secret" then return end
   local key = trim(field.name)
-  if key == "" or key:match("^[%w_%.%-]+$") == nil then
-    field.error = tr("panel.field.error_key")
-    render()
-    return
-  end
-  if field.value == "" then
-    field.error = tr("panel.field.error_value")
-    render()
-    return
-  end
+  if key == "" or key:match("^[%w_%.%-]+$") == nil then field_error("panel.field.error_key") return end
+  if field.value == "" then field_error("panel.field.error_value") return end
   local mode, target, value = field.mode, field.target, field.value
   if mode == "edit" then
     for _, existing in ipairs(item.entry and item.entry.fields or {}) do
       if existing.key:lower() == key:lower() and existing.key:lower() ~= (target or ""):lower() then
-        field.error = tr("panel.field.error_duplicate")
-        render()
+        field_error("panel.field.error_duplicate")
         return
       end
     end
@@ -475,27 +470,20 @@ local function save_field(item)
   field.busy = true
   field.error = ""
   render()
-  run({ "gopass", "show", "-n", name }, function(result, ok)
-    if not ok then
-      field.busy = false
-      field.error = tr("panel.field.error_read")
-      render()
+  write_entry(name, "add-field", function(raw)
+    if mode == "edit" then return model.set_field(raw, target, key, value) end
+    return model.append_field(raw, key, value)
+  end, function(inserted, reason)
+    field.busy = false
+    if inserted then
+      entry_cache[name] = nil
+      reset_field()
+      noctalia.notify(tr("panel.title"), tr(mode == "edit" and "panel.field.updated" or "panel.field.added", { key = key }))
+      load_entry(item, true)
       return
     end
-    local content = mode == "edit" and model.set_field(result.stdout, target, key, value)
-      or model.append_field(result.stdout, key, value)
-    write_secret("add-field", name, content, function(inserted, reason)
-      field.busy = false
-      if inserted then
-        entry_cache[name] = nil
-        reset_field()
-        noctalia.notify(tr("panel.title"), tr(mode == "edit" and "panel.field.updated" or "panel.field.added", { key = key }))
-        load_entry(item, true)
-        return
-      end
-      field.error = (reason == "start" or reason == "write" or reason == "save") and tr("panel.field.error_save") or reason
-      render()
-    end)
+    field.error = reason == "read" and tr("panel.field.error_read") or save_error(reason, "panel.field.error_save")
+    render()
   end)
 end
 
@@ -505,26 +493,21 @@ local function delete_field(item, key)
   field.busy = true
   field_delete = key
   render()
-  run({ "gopass", "show", "-n", name }, function(result, ok)
-    if not ok then
-      field.busy = false
-      notify_error(tr("panel.field.error_read"), name)
-      render()
+  write_entry(name, "add-field", function(raw) return model.delete_field(raw, key) end, function(deleted, reason)
+    field.busy = false
+    if deleted then
+      field_delete = nil
+      entry_cache[name] = nil
+      noctalia.notify(tr("panel.title"), tr("panel.field.deleted", { key = key }))
+      load_entry(item, true)
       return
     end
-    write_secret("add-field", name, model.delete_field(result.stdout, key), function(deleted, reason)
-      field.busy = false
-      if deleted then
-        field_delete = nil
-        entry_cache[name] = nil
-        noctalia.notify(tr("panel.title"), tr("panel.field.deleted", { key = key }))
-        load_entry(item, true)
-        return
-      end
-      local message = (reason == "start" or reason == "write" or reason == "save") and tr("panel.field.error_save") or reason
-      notify_error(tr("panel.field.delete_failed"), message)
-      render()
-    end)
+    if reason == "read" then
+      notify_error(tr("panel.field.error_read"), name)
+    else
+      notify_error(tr("panel.field.delete_failed"), save_error(reason, "panel.field.error_save"))
+    end
+    render()
   end)
 end
 
@@ -559,25 +542,17 @@ local function save_password(item)
   password_edit.busy = true
   password_edit.error = ""
   render()
-  run({ "gopass", "show", "-n", name }, function(result, ok)
-    if not ok then
-      password_edit.busy = false
-      password_edit.error = tr("panel.field.error_read")
-      render()
+  write_entry(name, "password", function(raw) return model.set_password(raw, value) end, function(changed, reason)
+    password_edit.busy = false
+    if changed then
+      entry_cache[name] = nil
+      reset_field()
+      noctalia.notify(tr("panel.title"), tr("panel.password.updated"))
+      load_entry(item, true)
       return
     end
-    write_secret("password", name, model.set_password(result.stdout, value), function(changed, reason)
-      password_edit.busy = false
-      if changed then
-        entry_cache[name] = nil
-        reset_field()
-        noctalia.notify(tr("panel.title"), tr("panel.password.updated"))
-        load_entry(item, true)
-        return
-      end
-      password_edit.error = (reason == "start" or reason == "write" or reason == "save") and tr("panel.password.error_save") or reason
-      render()
-    end)
+    password_edit.error = reason == "read" and tr("panel.field.error_read") or save_error(reason, "panel.password.error_save")
+    render()
   end)
 end
 
@@ -608,11 +583,12 @@ local function cancel_create()
   render()
 end
 
-local function label(text, extra)
-  local props = { text = text }
-  for k, v in pairs(extra or {}) do props[k] = v end
-  return ui.label(props)
+local function with(base, extra)
+  for k, v in pairs(extra or {}) do base[k] = v end
+  return base
 end
+
+local function label(text, extra) return ui.label(with({ text = text }, extra)) end
 
 local function glyph(name, size, color) return ui.glyph({ name = name, size = size, color = color }) end
 local function row(children, extra) return ui.row(extra or {}, children) end
@@ -620,18 +596,13 @@ local function col(children, extra) return ui.column(extra or {}, children) end
 local function scroll(children, extra) return ui.scroll(extra or {}, children) end
 
 local function button(text, on_click, extra)
-  local props = { text = text, variant = "secondary", onClick = on_click }
-  for k, v in pairs(extra or {}) do props[k] = v end
-  return ui.button(props)
+  return ui.button(with({ text = text, variant = "secondary", onClick = on_click }, extra))
 end
 
 local function icon(glyph_name, tooltip, on_click, extra)
-  local props = { glyph = glyph_name, variant = "ghost", tooltip = tooltip, onClick = on_click }
-  for k, v in pairs(extra or {}) do props[k] = v end
-  return ui.button(props)
+  return ui.button(with({ glyph = glyph_name, variant = "ghost", tooltip = tooltip, onClick = on_click }, extra))
 end
 
--- Flip a form's reveal and rebuild it; the key bump re-applies focus to the input.
 local function toggle_input_reveal(state)
   state.reveal = state.reveal ~= true
   state.key = state.key + 1
@@ -639,16 +610,11 @@ local function toggle_input_reveal(state)
 end
 
 local function input(key, value, placeholder, focus, on_change, on_submit, extra, box_extra)
-  extra = extra or {}
-  local reveal = extra.reveal
-  local props = { key = key, value = value, placeholder = placeholder, focus = focus, frameVisible = false, controlSize = "sm", onChange = on_change, onSubmit = on_submit }
-  for k, v in pairs(extra) do
-    if k ~= "reveal" then props[k] = v end
-  end
-  local box = { fill = "on_surface/0.08", radius = 8, paddingH = 10, paddingV = 5, border = "outline_variant/0.35", borderWidth = 1, align = "stretch" }
-  for k, v in pairs(box_extra or {}) do box[k] = v end
+  local reveal = extra and extra.reveal
+  local props = with({ key = key, value = value, placeholder = placeholder, focus = focus, frameVisible = false, controlSize = "sm", onChange = on_change, onSubmit = on_submit }, extra)
+  props.reveal = nil
+  local box = with({ fill = "on_surface/0.08", radius = 8, paddingH = 10, paddingV = 5, border = "outline_variant/0.35", borderWidth = 1, align = "stretch" }, box_extra)
   if reveal == nil then return col({ ui.input(props) }, box) end
-  -- Masking follows the eye: only this toggle can unmask the field.
   props.password = reveal.value ~= true
   if box.flex == nil then box.flex = 1 end
   return row({
@@ -658,14 +624,11 @@ local function input(key, value, placeholder, focus, on_change, on_submit, extra
   }, { gap = 6, align = "center" })
 end
 
--- Generated material comes from the system CSPRNG, never Lua's math.random.
 local GENERATORS = {
   password = [[openssl rand -base64 48 | tr -d "=+/\n" | cut -c1-24]],
   key = [[openssl rand -base64 32 | tr -d "\n"]],
 }
 
--- Absent YAML `kind` means password; anything that is not exactly `key` counts
--- as a password too.
 local function entry_kind(entry)
   if entry == nil then return "password" end
   local value = model.field_by_key(entry.fields, "kind")
@@ -673,8 +636,6 @@ local function entry_kind(entry)
   return "password"
 end
 
--- Fill a value from the CSPRNG. `done` gets the text, or nil when the command
--- failed or printed nothing. A result whose form was reset meanwhile is dropped.
 local function generate(kind, done)
   local command = GENERATORS[kind]
   if command == nil or generating then return end
@@ -690,7 +651,6 @@ local function generate(kind, done)
   end)
 end
 
--- `state` is a form table with value, error, key and busy.
 local function accept_generated(state, value)
   if value == nil then
     state.error = tr("panel.generate.failed")
@@ -702,8 +662,6 @@ local function accept_generated(state, value)
   render()
 end
 
--- Two ghost buttons under a value input. `stored_kind` renders the matching one
--- as primary when the entry already carries a kind.
 local function generate_row(state, stored_kind)
   local enabled = not generating and not state.busy
   return row({
@@ -722,10 +680,8 @@ local function form_pane(title, fields, error, actions, opts)
   for _, b in ipairs(actions) do buttons[#buttons + 1] = b end
   buttons[#buttons + 1] = ui.spacer({ flexGrow = 1 })
   children[#children + 1] = row(buttons, { gap = 8, align = "center" })
-  local props = { key = opts.key, flexGrow = opts.flexGrow or 0, gap = 10, align = "stretch" }
-  for k, v in pairs(opts) do
-    if k ~= "key" and k ~= "flexGrow" and k ~= "title_color" then props[k] = v end
-  end
+  local props = with({ key = opts.key, flexGrow = opts.flexGrow or 0, gap = 10, align = "stretch" }, opts)
+  props.title_color = nil
   return col(children, props)
 end
 
@@ -749,6 +705,17 @@ local function item_meta(item)
     return prefix .. size .. " · " .. ext
   end
   return tr("panel.meta.text", { age = prefix, size = model.size_label(#item.payload.text), lines = tostring(model.line_count(item.payload.text)) })
+end
+
+local function focus_row(item, index, click_id)
+  if selected ~= index then
+    hide_reveal(false)
+    reset_field()
+  end
+  clicked = click_id
+  selected = index
+  render()
+  load_entry(item)
 end
 
 local function render_row(item, index)
@@ -778,26 +745,12 @@ local function render_row(item, index)
       if clicked == item.id and selected == index then
         activate(item, "paste")
       else
-        if selected ~= index then
-          hide_reveal(false)
-          reset_field()
-        end
-        clicked = item.id
-        selected = index
-        render()
-        load_entry(item)
+        focus_row(item, index, item.id)
       end
     end,
     onHover = function(state)
       if create.open then return end
-      if state == "true" and selected ~= index then
-        clicked = nil
-        hide_reveal(false)
-        reset_field()
-        selected = index
-        render()
-        load_entry(item)
-      end
+      if state == "true" and selected ~= index then focus_row(item, index, nil) end
     end,
   }, children)
 end
@@ -855,15 +808,20 @@ local function preview_footer(item)
   return row(actions, { gap = 6, align = "center" })
 end
 
-local function delete_confirm_row(item)
+local function confirm_row(key, text, on_confirm, on_cancel, enabled)
   return row({
-    label(tr("panel.delete_secret_confirm", { name = item.payload.name }), { fontSize = 12, flexGrow = 1, maxLines = 2 }),
-    button(tr("panel.delete"), function() request_delete(pending_delete) end, { variant = "destructive", controlSize = "sm" }),
-    button(tr("panel.cancel"), function()
+    label(text, { fontSize = 12, flexGrow = 1, maxLines = 2 }),
+    button(tr("panel.delete"), on_confirm, { variant = "destructive", controlSize = "sm", enabled = enabled }),
+    button(tr("panel.cancel"), on_cancel, { variant = "ghost", controlSize = "sm" }),
+  }, { key = key, gap = 8, align = "center", fill = "error/0.15", border = "error", borderWidth = 1, radius = 8, paddingH = 10, paddingV = 6 })
+end
+
+local function delete_confirm_row(item)
+  return confirm_row("confirm-delete", tr("panel.delete_secret_confirm", { name = item.payload.name }),
+    function() request_delete(pending_delete) end, function()
       pending_delete = nil
       render()
-    end, { variant = "ghost", controlSize = "sm" }),
-  }, { key = "confirm-delete", gap = 8, align = "center", fill = "error/0.15", border = "error", borderWidth = 1, radius = 8, paddingH = 10, paddingV = 6 })
+    end)
 end
 
 local function field_row(key, value, sensitive, copy_value, colors, row_id, on_edit, on_delete, reveal)
@@ -874,8 +832,6 @@ local function field_row(key, value, sensitive, copy_value, colors, row_id, on_e
   local copy_icon = icon("copy", tr("panel.field.copy"), function() copy_field(copy_value, sensitive, key) end)
   local edit_icon = on_edit ~= nil and icon("pencil", tr("panel.field.edit"), on_edit) or nil
   local delete_icon = on_delete ~= nil and icon("trash", tr("panel.field.remove"), on_delete) or nil
-  -- Every row keeps three icon slots so the columns line up. The password row
-  -- reads edit, copy, eye; a custom field reads copy, edit, remove.
   local icons
   if reveal ~= nil then
     icons = {
@@ -895,14 +851,22 @@ local function field_row(key, value, sensitive, copy_value, colors, row_id, on_e
 end
 
 local function field_delete_confirm(item)
-  return row({
-    label(tr("panel.field.delete_confirm", { key = field_delete }) .. " " .. tr("panel.field.delete_warning"), { fontSize = 12, flexGrow = 1, maxLines = 2 }),
-    button(tr("panel.delete"), function() delete_field(item, field_delete) end, { variant = "destructive", controlSize = "sm", enabled = not field.busy }),
-    button(tr("panel.cancel"), function()
+  return confirm_row("confirm-field-delete",
+    tr("panel.field.delete_confirm", { key = field_delete }) .. " " .. tr("panel.field.delete_warning"),
+    function() delete_field(item, field_delete) end, function()
       field_delete = nil
       render()
+    end, not field.busy)
+end
+
+local function form_actions(on_save, busy)
+  return {
+    button(tr("panel.field.save"), on_save, { variant = "primary", enabled = not busy, controlSize = "sm" }),
+    button(tr("panel.field.cancel"), function()
+      reset_field()
+      render()
     end, { variant = "ghost", controlSize = "sm" }),
-  }, { key = "confirm-field-delete", gap = 8, align = "center", fill = "error/0.15", border = "error", borderWidth = 1, radius = 8, paddingH = 10, paddingV = 6 })
+  }
 end
 
 local function field_pane(item)
@@ -926,13 +890,9 @@ local function field_pane(item)
       { enabled = not field.busy, reveal = { value = field.reveal, on_toggle = function() toggle_input_reveal(field) end } }),
     generate_row(field),
   }
-  return form_pane(tr(field.mode == "edit" and "panel.field.edit_title" or "panel.field.add_title"), fields, field.error, {
-    button(tr("panel.field.save"), function() save_field(item) end, { variant = "primary", enabled = not field.busy, controlSize = "sm" }),
-    button(tr("panel.field.cancel"), function()
-      reset_field()
-      render()
-    end, { variant = "ghost", controlSize = "sm" }),
-  }, { key = "field-pane-" .. item.id .. "-" .. tostring(field.key), width = "100%", fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, title_color = colors.text })
+  return form_pane(tr(field.mode == "edit" and "panel.field.edit_title" or "panel.field.add_title"), fields, field.error,
+    form_actions(function() save_field(item) end, field.busy),
+    { key = "field-pane-" .. item.id .. "-" .. tostring(field.key), width = "100%", fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, title_color = colors.text })
 end
 
 local function password_edit_pane(item)
@@ -948,13 +908,9 @@ local function password_edit_pane(item)
     generate_row(password_edit, entry_kind(item.entry)),
     label(tr("panel.password.hint"), { fontSize = 11, color = colors.muted, maxLines = 2 }),
   }
-  return form_pane(tr("panel.password.edit_title"), fields, password_edit.error, {
-    button(tr("panel.field.save"), function() save_password(item) end, { variant = "primary", enabled = not password_edit.busy, controlSize = "sm" }),
-    button(tr("panel.field.cancel"), function()
-      reset_field()
-      render()
-    end, { variant = "ghost", controlSize = "sm" }),
-  }, { key = "password-pane-" .. item.id .. "-" .. tostring(password_edit.key), width = "100%", fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, title_color = colors.text })
+  return form_pane(tr("panel.password.edit_title"), fields, password_edit.error,
+    form_actions(function() save_password(item) end, password_edit.busy),
+    { key = "password-pane-" .. item.id .. "-" .. tostring(password_edit.key), width = "100%", fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, title_color = colors.text })
 end
 
 local function secret_fields(item)
@@ -1189,11 +1145,15 @@ local function create_pane()
   }, { key = "create-pane", flexGrow = 1 })
 end
 
-local function set_query(value)
-  query = type(value) == "string" and value or ""
+local function reset_selection()
   selected, clicked, pending_delete = 1, nil, nil
   hide_reveal(false)
   reset_field()
+end
+
+local function set_query(value)
+  query = type(value) == "string" and value or ""
+  reset_selection()
   rebuild()
   render()
   if source == "secret" then load_entry(selected_item()) end
@@ -1203,10 +1163,8 @@ local function show_source(next)
   if source == next then return end
   source, query = next, ""
   input_key = input_key + 1
-  selected, clicked, pending_delete = 1, nil, nil
+  reset_selection()
   reset_create()
-  hide_reveal(false)
-  reset_field()
   visible = {}
   rebuild()
   render()
@@ -1216,7 +1174,8 @@ end
 render = function()
   local rows = {}
   for index, item in ipairs(visible) do rows[#rows + 1] = render_row(item, index) end
-  local list = #rows == 0 and empty_list() or scroll(rows, { flexGrow = 1, gap = 2, revealKey = selected_item() and ("row-" .. selected_item().id) or "" })
+  local current = selected_item()
+  local list = #rows == 0 and empty_list() or scroll(rows, { flexGrow = 1, gap = 2, revealKey = current and ("row-" .. current.id) or "" })
   local tabs = row({
     button(tr("panel.tab.clipboard") .. "  " .. tostring(#clips), function() show_source("clip") end, { variant = source == "clip" and "primary" or "ghost", controlSize = "sm" }),
     button(tr("panel.tab.secrets") .. "  " .. tostring(#secrets), function() show_source("secret") end, { variant = source == "secret" and "primary" or "ghost", controlSize = "sm" }),
@@ -1235,7 +1194,7 @@ render = function()
   panel.render(row({
     col(left, { width = LEFT_WIDTH, gap = 10, align = "stretch" }),
     ui.separator({ orientation = "vertical" }),
-    col({ create.open and source == "secret" and create_pane() or preview_pane(selected_item()) }, { flexGrow = 1, gap = 10, align = "stretch" }),
+    col({ create.open and source == "secret" and create_pane() or preview_pane(current) }, { flexGrow = 1, gap = 10, align = "stretch" }),
   }, { flexGrow = 1, gap = 14, align = "stretch" }))
 end
 
@@ -1307,10 +1266,9 @@ function onOpen(context)
   source = "clip"
   query = type(context) == "string" and context or ""
   visible = {}
-  selected, clicked, pending_delete, delete_busy = 1, nil, nil, false
+  delete_busy = false
+  reset_selection()
   reset_create()
-  reset_field()
-  hide_reveal(false)
   clips = normalize_history(noctalia.state.get("history"))
   refresh()
 end
@@ -1319,8 +1277,17 @@ function onClose()
   open = false
   reset_field()
   reset_create()
-  reveal_token = reveal_token + 1
-  reveal_name, reveal_value = nil, nil
+  hide_reveal()
+end
+
+local function move(delta)
+  if #visible == 0 then return end
+  clicked = nil
+  hide_reveal(false)
+  reset_field()
+  selected = math.min(math.max(selected + delta, 1), #visible)
+  render()
+  load_entry(selected_item())
 end
 
 function onKey(chord, pressed)
@@ -1332,20 +1299,10 @@ function onKey(chord, pressed)
   if field.open and (chord == "Up" or chord == "Down") then
     return
   end
-  if chord == "Up" and #visible > 0 then
-    clicked = nil
-    hide_reveal(false)
-    reset_field()
-    selected = math.max(1, selected - 1)
-    render()
-    load_entry(selected_item())
-  elseif chord == "Down" and #visible > 0 then
-    clicked = nil
-    hide_reveal(false)
-    reset_field()
-    selected = math.min(#visible, selected + 1)
-    render()
-    load_entry(selected_item())
+  if chord == "Up" then
+    move(-1)
+  elseif chord == "Down" then
+    move(1)
   elseif chord == "Ctrl+Return" then
     activate_current("type")
   elseif chord == "Ctrl+d" then

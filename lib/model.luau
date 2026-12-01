@@ -1,11 +1,8 @@
 --!nonstrict
--- Pure item model: clipboard text, clipboard images, and gopass names share
--- one row type. Nothing here touches the host, so it runs under Lua 5.4.
 
 local M = {}
 local PREVIEW_CHARS = 120
-local MAX_TEXT_BYTES = 65536
-M.MAX_TEXT_BYTES = MAX_TEXT_BYTES
+M.MAX_TEXT_BYTES = 65536
 
 local function trim(text) return (text:gsub("^%s+", ""):gsub("%s+$", "")) end
 
@@ -24,7 +21,6 @@ local function cut(text, max)
   return text:sub(1, max)
 end
 
--- One line of visible text, cut on a UTF-8 boundary.
 function M.preview(text, maxChars)
   if type(text) ~= "string" then return "" end
   local line = trim((text:gsub("[%z\1-\31\127]+", " "):gsub("%s+", " ")))
@@ -32,7 +28,6 @@ function M.preview(text, maxChars)
   return cut(line, limit) .. (#line > limit and "..." or "")
 end
 
--- `gopass ls --flat`, one name per line.
 function M.parse_list(stdout)
   local names = {}
   if type(stdout) ~= "string" then return names end
@@ -62,8 +57,6 @@ local function yaml_scalar(value)
   return text
 end
 
--- gopass entry: first line is the password; an optional `---` line starts a
--- YAML body of single-line `key: value` fields.
 function M.parse_entry(stdout)
   local text = (type(stdout) == "string" and stdout or ""):gsub("\r\n", "\n")
   local password, body, plain = "", "", false
@@ -91,7 +84,6 @@ function M.parse_entry(stdout)
   for line in body:gmatch("[^\n]+") do
     line = line:gsub("\r$", "")
     if line:match("^%s*$") == nil and line:match("^%s*#") == nil then
-      -- Any non-empty name before the first colon, not just ASCII ones.
       local key, value = line:match("^([^:\n]-):(.*)$")
       key = key ~= nil and trim(key) or nil
       if key ~= nil and key ~= "" then
@@ -169,43 +161,37 @@ local function join_body(lines, body)
   return text
 end
 
--- Replace the last matching field, matching the parser's last-wins rule.
+local function find_last_field(lines, key)
+  local wanted = key:lower()
+  for i = #lines, 1, -1 do
+    local found = lines[i]:match("^%s*([%w_%.%-]+)%s*:%s*")
+    if found ~= nil and found:lower() == wanted then return i, lines[i]:match("^(%s*)") or "" end
+  end
+end
+
 function M.set_field(raw, old_key, key, value)
   local text = (type(raw) == "string" and raw or ""):gsub("\r\n", "\n")
   local head, body = body_of(text)
   if head == nil or type(old_key) ~= "string" then return M.append_field(text, key, value) end
   local lines = split_lines(body)
-  local wanted = old_key:lower()
-  for i = #lines, 1, -1 do
-    local found = lines[i]:match("^%s*([%w_%.%-]+)%s*:%s*")
-    if found ~= nil and found:lower() == wanted then
-      local indent = lines[i]:match("^(%s*)") or ""
-      lines[i] = indent .. key .. ": " .. yaml_scalar(value)
-      return head .. join_body(lines, body)
-    end
-  end
-  return M.append_field(text, key, value)
+  local at, indent = find_last_field(lines, old_key)
+  if at == nil then return M.append_field(text, key, value) end
+  lines[at] = indent .. key .. ": " .. yaml_scalar(value)
+  return head .. join_body(lines, body)
 end
 
--- Remove the last matching field line, leaving the rest of the entry intact.
 function M.delete_field(raw, key)
   local text = (type(raw) == "string" and raw or ""):gsub("\r\n", "\n")
   if type(key) ~= "string" then return text end
   local head, body = body_of(text)
   if head == nil then return text end
   local lines = split_lines(body)
-  local wanted = key:lower()
-  for i = #lines, 1, -1 do
-    local found = lines[i]:match("^%s*([%w_%.%-]+)%s*:%s*")
-    if found ~= nil and found:lower() == wanted then
-      table.remove(lines, i)
-      return head .. join_body(lines, body)
-    end
-  end
-  return text
+  local at = find_last_field(lines, key)
+  if at == nil then return text end
+  table.remove(lines, at)
+  return head .. join_body(lines, body)
 end
 
--- Replace the first line and keep the separator plus field body intact.
 function M.set_password(raw, password)
   local text = (type(raw) == "string" and raw or ""):gsub("\r\n", "\n")
   local value = tostring(password or "")
@@ -261,7 +247,6 @@ function M.image_item(image, ts)
   }
 end
 
--- Unit and count for a translated relative time.
 function M.age(ts, now)
   if type(ts) ~= "number" then return nil end
   local seconds = math.max(0, math.floor((now - ts) / 1000))
@@ -300,7 +285,6 @@ local function better(a, b)
   return a.id < b.id
 end
 
--- Pinned items first, then newest first, then by id. Returns a new list.
 function M.sort_pinned(items)
   local out = {}
   for i, item in ipairs(items or {}) do out[i] = item end
@@ -308,8 +292,6 @@ function M.sort_pinned(items)
   return out
 end
 
--- Rank one list. With an empty query the caller's order is kept. `score`
--- returns a number for a match and nil otherwise.
 function M.filter(items, query, score, limit)
   local max = limit or 100
   local text = trim(query or "")

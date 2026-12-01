@@ -1,13 +1,3 @@
-# sesame - a gopass picker and clipboard history in one Noctalia panel.
-#
-# Open with:
-#   noctalia msg panel-toggle harukiz/sesame:pick
-#
-# The selected entry's fields are read with `gopass show -n`; the password is
-# revealed only on request. Copied values are excluded from the clipboard
-# history by digest, and the clipboard is cleared after `copy_clear_seconds`
-# if it still holds that value.
-
 id = "harukiz/sesame"
 name = "Sesame"
 version = "0.1.0"
