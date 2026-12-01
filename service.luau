@@ -18,6 +18,9 @@ local lastText = nil
 local lastImageHash = nil
 local lastImageProbe = 0
 local imageProbeBusy = false
+local lastFocusId = nil
+local focusBusy = false
+local lastFocusPoll = 0
 local limit = 200
 local persist = false
 local dataPath = nil
@@ -359,6 +362,21 @@ publish()
 function update()
   local now = noctalia.nowMs()
   clear_secret(now)
+  if not focusBusy and now - lastFocusPoll >= 1000 then
+    focusBusy = true
+    lastFocusPoll = now
+    noctalia.runAsync({ "niri", "msg", "--json", "focused-window" }, function(result)
+      focusBusy = false
+      if result == nil or result.exitCode ~= 0 then
+        return
+      end
+      local id = (result.stdout or ""):match('"id"%s*:%s*(%d+)')
+      if id ~= nil and id ~= lastFocusId then
+        lastFocusId = id
+        noctalia.state.set("focus_window", tonumber(id))
+      end
+    end)
+  end
   local text = noctalia.clipboardText()
   if text ~= nil and text ~= "" then
     push(text, now)

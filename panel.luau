@@ -39,6 +39,7 @@ local isOpen = false
 local loading = false
 local loadFailed = false
 local refreshToken = 0
+local clickedId = nil
 
 local render -- defined below; rows and async callbacks call back into it
 
@@ -120,7 +121,18 @@ local function write_secret_digest(text)
   noctalia.state.set("secret_clear_at", now + (seconds > 0 and seconds * 1000 or 0))
 end
 
-local function copy_text(text, sensitive)
+local function paste_after_close(focusId)
+  local focus = ""
+  if type(focusId) == "number" then
+    focus = "niri msg action focus-window --id " .. math.floor(focusId) .. " >/dev/null 2>&1; sleep 0.2; "
+  end
+  local script = focus
+    .. "if command -v wtype >/dev/null 2>&1; then "
+    .. "wtype -M ctrl -k v -m ctrl; else ydotool key 29:1 47:1 47:0 29:0; fi"
+  noctalia.runAsync({ "sh", "-c", script })
+end
+
+local function copy_text(text, sensitive, paste, focusId)
   if not noctalia.copyToClipboard(text, "text/plain") then
     notify_error(tr("notify.copy_failed"), tr("panel.title"))
     return
@@ -129,9 +141,12 @@ local function copy_text(text, sensitive)
     write_secret_digest(text)
   end
   panel.close()
+  if paste then
+    paste_after_close(focusId)
+  end
 end
 
-local function copy_image(item)
+local function copy_image(item, paste, focusId)
   local mimes = { png = "image/png", jpg = "image/jpeg", webp = "image/webp" }
   local mime = mimes[item.image.ext] or "image/png"
   local script = 'wl-copy --type "$2" < "$1"'
@@ -141,6 +156,9 @@ local function copy_image(item)
       return
     end
     panel.close()
+    if paste then
+      paste_after_close(focusId)
+    end
   end)
 end
 
@@ -186,15 +204,17 @@ local function activate(item, action)
     return
   end
   local chosen = action or noctalia.getConfig("default_action") or "copy"
+  local paste = chosen == "paste"
+  local focusId = paste and noctalia.state.get("focus_window") or nil
   if item.kind == "image" then
-    copy_image(item)
+    copy_image(item, paste, focusId)
     return
   end
   if item.kind == "text" then
     if chosen == "type" then
       type_text(item.payload.text)
     else
-      copy_text(item.payload.text, false)
+      copy_text(item.payload.text, false, paste, focusId)
     end
     return
   end
@@ -202,7 +222,7 @@ local function activate(item, action)
     if chosen == "type" then
       type_text(value)
     else
-      copy_text(value, true)
+      copy_text(value, true, paste, focusId)
     end
   end)
 end
@@ -279,7 +299,10 @@ local function render_row(item, index)
     radius = 8,
     fill = index == selected and "primary/0.18" or nil,
     onClick = function()
-      if selected ~= index then
+      if clickedId == item.id then
+        activate(item, "paste")
+      else
+        clickedId = item.id
         selected = index
         render()
       end
@@ -639,6 +662,7 @@ function onOpen(context)
   query = type(context) == "string" and context or ""
   visible = {}
   selected = 1
+  clickedId = nil
   clips = normalize_history(noctalia.state.get("history"))
   refresh()
 end
@@ -650,6 +674,7 @@ end
 function onQueryChange(value)
   query = type(value) == "string" and value or ""
   selected = 1
+  clickedId = nil
   rebuild()
   render()
 end
@@ -662,6 +687,7 @@ local function show_source(next)
   query = ""
   inputKey = inputKey + 1
   selected = 1
+  clickedId = nil
   visible = {}
   rebuild()
   render()

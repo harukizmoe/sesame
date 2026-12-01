@@ -52,7 +52,7 @@
     "error_gopass": "找不到 gopass。",
     "error_gopass_hint": "安装 gopass 并确认命令在 PATH 里。",
     "deleted": "已从剪贴板历史删除",
-    "hint": "回车复制 · Ctrl+回车 输入 · Ctrl+1/2 切换",
+    "hint": "回车复制 · 双击粘贴 · Ctrl+回车 输入 · Ctrl+1/2 切换",
     "age": {
       "now": "刚刚",
       "minutes": "{count} 分钟前",

@@ -38,6 +38,8 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
 | --- | --- |
 | Type | Filter the active view |
 | Enter | Copy the selected row |
+| Click once | Select the row and show its preview |
+| Click again | Paste the row into the focused window |
 | Ctrl+Enter | Type the selected value into the focused window |
 | Up, Down | Move the selection |
 | Ctrl+1 | Show clipboard entries |

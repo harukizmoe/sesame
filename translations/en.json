@@ -52,7 +52,7 @@
     "error_gopass": "gopass is not available.",
     "error_gopass_hint": "Install gopass and make sure the command is on PATH.",
     "deleted": "Clipboard entry removed",
-    "hint": "Enter copy · Ctrl+Enter type · Ctrl+1/2 switch",
+    "hint": "Enter copy · double-click paste · Ctrl+Enter type · Ctrl+1/2 switch",
     "age": {
       "now": "just now",
       "minutes": "{count}m ago",
