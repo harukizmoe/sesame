@@ -123,7 +123,6 @@
       "delete_failed": "删除字段失败。"
     },
     "create": {},
-    "change_password": "修改密码",
     "password": {
       "edit_title": "修改密码",
       "new_placeholder": "新密码",

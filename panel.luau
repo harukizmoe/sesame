@@ -857,7 +857,8 @@ local function secret_fields(item)
   local revealed = reveal_name == item.payload.name and reveal_value ~= nil
   local rows = {}
   if entry ~= nil then
-    rows[1] = field_row(tr("panel.password_label"), revealed and reveal_value or string.rep("•", 8), true, entry.password, colors, "row-password")
+    rows[1] = field_row(tr("panel.password_label"), revealed and reveal_value or string.rep("•", 8), true, entry.password, colors, "row-password",
+      function() open_password_edit(item) end)
     for _, entry_field in ipairs(entry.fields) do
       rows[#rows + 1] = field_row(entry_field.key, entry_field.value, false, entry_field.value, colors, nil,
         function() open_field(item, entry_field) end,
@@ -915,7 +916,6 @@ local function secret_actions(item)
       button(tr("panel.type_secret"), function() activate_current("type") end, { glyph = "keyboard", flexGrow = 1, contentAlign = "start" }),
       button(revealed and tr("panel.hide") or tr("panel.reveal"), function() toggle_reveal(item) end, { glyph = revealed and "eye-off" or "eye", flexGrow = 1, contentAlign = "start" })
     ),
-    button(tr("panel.change_password"), function() open_password_edit(item) end, { glyph = "pencil", contentAlign = "start" }),
     button(tr("panel.delete_secret"), delete_current, { glyph = "trash", variant = "destructive", contentAlign = "start" }),
   }
   return col(children, { key = "secret-actions", flexGrow = 0, fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, gap = 10, align = "stretch" })
