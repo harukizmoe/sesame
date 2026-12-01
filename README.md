@@ -9,7 +9,7 @@ leaving the window you are working in.
 | Field | Value |
 | --- | --- |
 | ID | `harukizmoe/sesame` |
-| Entries | Panel: `pick`; service: `history` |
+| Entries | Bar widget: `bar`; panel: `pick`; service: `history` |
 
 ## Requirements
 
@@ -40,7 +40,9 @@ noctalia msg panel-toggle harukizmoe/sesame:pick
 ```
 
 You can bind that command to a shortcut, or call
-`noctalia.togglePanel("harukizmoe/sesame:pick")` from a bar widget.
+`noctalia.togglePanel("harukizmoe/sesame:pick")` from a bar widget. The plugin
+also ships a `bar` widget: add it from the bar's Add widget dialog, then click
+its key glyph to open the picker.
 
 - **Clipboard** lists copied text and images. Type to filter, press Enter to
   copy, or Ctrl+Enter to type the value into the focused window. Ctrl+p pins or
