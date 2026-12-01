@@ -111,7 +111,16 @@
       "error_key": "字段名只能包含字母、数字、点、横线和下划线。",
       "error_value": "字段值不能为空。",
       "error_read": "无法读取条目。",
-      "error_save": "写入字段失败。"
+      "error_save": "写入字段失败。",
+      "edit": "编辑字段",
+      "edit_title": "编辑字段",
+      "remove": "删除字段",
+      "updated": "已更新 {key}",
+      "deleted": "已删除 {key}",
+      "delete_confirm": "删除字段 {key}？",
+      "delete_warning": "此操作无法撤销。",
+      "error_duplicate": "字段名不能重复。",
+      "delete_failed": "删除字段失败。"
     },
     "create": {
       "username": "用户名（可选）"

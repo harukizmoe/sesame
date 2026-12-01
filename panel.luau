@@ -10,6 +10,7 @@ local LEFT_WIDTH = 300
 local IMAGE_WIDTH = 560
 local IMAGE_HEIGHT = 420
 local REVEAL_SECONDS = 15
+local CREATE_FIELD_LIMIT = 7
 local INSERT = 'gopass insert -f "$1" < "$2"; rc=$?; rm -f "$2"; exit $rc'
 
 local function card_style()
@@ -38,8 +39,9 @@ local clicked = nil
 local reveal_name, reveal_value, reveal_token = nil, nil, 0
 local entry_cache = {}
 local pending_select, pending_delete, delete_busy = nil, nil, false
-local create = { open = false, key = 0, path = "", value = "", user = "", error = "", focus = "path", busy = false, overwrite = false }
-local field = { open = false, key = 0, name = "", value = "", error = "", focus = "name", busy = false }
+local create = { open = false, key = 0, path = "", value = "", error = "", focus = "path", busy = false, overwrite = false, fields = {}, field_seq = 0 }
+local field = { open = false, key = 0, mode = "add", target = nil, name = "", value = "", error = "", focus = "name", busy = false }
+local field_delete = nil
 
 local render, refresh, request_delete
 
@@ -233,7 +235,8 @@ local function copy_field(value, sensitive, label)
 end
 
 local function reset_field()
-  field = { open = false, key = field.key + 1, name = "", value = "", error = "", focus = "name", busy = false }
+  field = { open = false, key = field.key + 1, mode = "add", target = nil, name = "", value = "", error = "", focus = "name", busy = false }
+  field_delete = nil
 end
 
 local function hide_reveal(redraw)
@@ -310,7 +313,18 @@ local function toggle_pin()
 end
 
 local function reset_create(is_open)
-  create = { open = is_open == true, key = create.key + 1, path = "", value = "", user = "", error = "", focus = "path", busy = false, overwrite = false }
+  create = {
+    open = is_open == true,
+    key = create.key + 1,
+    path = "",
+    value = "",
+    error = "",
+    focus = "path",
+    busy = false,
+    overwrite = false,
+    field_seq = 1,
+    fields = { { id = 1, key = "username", value = "" } },
+  }
 end
 
 local function write_secret(prefix, name, content, done)
@@ -348,8 +362,24 @@ local function save_created()
     return
   end
   local fields = {}
-  local user = trim(create.user)
-  if user ~= "" then fields[1] = { key = "username", value = user } end
+  local seen = {}
+  for _, row in ipairs(create.fields) do
+    local key = trim(row.key)
+    if row.value ~= "" then
+      if key == "" or key:match("^[%w_%.%-]+$") == nil then
+        create.error = tr("panel.field.error_key")
+        render()
+        return
+      end
+      if seen[key:lower()] then
+        create.error = tr("panel.field.error_duplicate")
+        render()
+        return
+      end
+      seen[key:lower()] = true
+      fields[#fields + 1] = { key = key, value = row.value }
+    end
+  end
 
   local function insert_created()
     create.busy = true
@@ -418,6 +448,16 @@ local function save_field(item)
     render()
     return
   end
+  local mode, target, value = field.mode, field.target, field.value
+  if mode == "edit" then
+    for _, existing in ipairs(item.entry and item.entry.fields or {}) do
+      if existing.key:lower() == key:lower() and existing.key:lower() ~= (target or ""):lower() then
+        field.error = tr("panel.field.error_duplicate")
+        render()
+        return
+      end
+    end
+  end
   local name = item.payload.name
   field.busy = true
   field.error = ""
@@ -429,12 +469,14 @@ local function save_field(item)
       render()
       return
     end
-    write_secret("add-field", name, model.append_field(result.stdout, key, field.value), function(inserted, reason)
+    local content = mode == "edit" and model.set_field(result.stdout, target, key, value)
+      or model.append_field(result.stdout, key, value)
+    write_secret("add-field", name, content, function(inserted, reason)
       field.busy = false
       if inserted then
         entry_cache[name] = nil
         reset_field()
-        noctalia.notify(tr("panel.title"), tr("panel.field.added", { key = key }))
+        noctalia.notify(tr("panel.title"), tr(mode == "edit" and "panel.field.updated" or "panel.field.added", { key = key }))
         load_entry(item, true)
         return
       end
@@ -444,9 +486,49 @@ local function save_field(item)
   end)
 end
 
-local function open_field(item)
+local function delete_field(item, key)
+  if field.busy or item == nil or item.kind ~= "secret" or key == nil then return end
+  local name = item.payload.name
+  field.busy = true
+  field_delete = key
+  render()
+  run({ "gopass", "show", "-n", name }, function(result, ok)
+    if not ok then
+      field.busy = false
+      notify_error(tr("panel.field.error_read"), name)
+      render()
+      return
+    end
+    write_secret("add-field", name, model.delete_field(result.stdout, key), function(deleted, reason)
+      field.busy = false
+      if deleted then
+        field_delete = nil
+        entry_cache[name] = nil
+        noctalia.notify(tr("panel.title"), tr("panel.field.deleted", { key = key }))
+        load_entry(item, true)
+        return
+      end
+      local message = (reason == "start" or reason == "write" or reason == "save") and tr("panel.field.error_save") or reason
+      notify_error(tr("panel.field.delete_failed"), message)
+      render()
+    end)
+  end)
+end
+
+local function open_field(item, entry_field)
   if item == nil or item.kind ~= "secret" then return end
-  field = { open = true, key = field.key + 1, name = "", value = "", error = "", focus = "name", busy = false }
+  field_delete = nil
+  field = {
+    open = true,
+    key = field.key + 1,
+    mode = entry_field ~= nil and "edit" or "add",
+    target = entry_field ~= nil and entry_field.key or nil,
+    name = entry_field ~= nil and entry_field.key or "",
+    value = entry_field ~= nil and entry_field.value or "",
+    error = "",
+    focus = entry_field ~= nil and "value" or "name",
+    busy = false,
+  }
   hide_reveal(false)
   render()
 end
@@ -487,14 +569,18 @@ local function button(text, on_click, extra)
   return ui.button(props)
 end
 
-local function icon(glyph_name, tooltip, on_click)
-  return ui.button({ glyph = glyph_name, variant = "ghost", tooltip = tooltip, onClick = on_click })
+local function icon(glyph_name, tooltip, on_click, extra)
+  local props = { glyph = glyph_name, variant = "ghost", tooltip = tooltip, onClick = on_click }
+  for k, v in pairs(extra or {}) do props[k] = v end
+  return ui.button(props)
 end
 
-local function input(key, value, placeholder, focus, on_change, on_submit, extra)
+local function input(key, value, placeholder, focus, on_change, on_submit, extra, box_extra)
   local props = { key = key, value = value, placeholder = placeholder, focus = focus, frameVisible = false, controlSize = "sm", onChange = on_change, onSubmit = on_submit }
   for k, v in pairs(extra or {}) do props[k] = v end
-  return col({ ui.input(props) }, { fill = "on_surface/0.08", radius = 8, paddingH = 10, paddingV = 5, border = "outline_variant/0.35", borderWidth = 1, align = "stretch" })
+  local box = { fill = "on_surface/0.08", radius = 8, paddingH = 10, paddingV = 5, border = "outline_variant/0.35", borderWidth = 1, align = "stretch" }
+  for k, v in pairs(box_extra or {}) do box[k] = v end
+  return col({ ui.input(props) }, box)
 end
 
 local function form_pane(title, fields, error, actions, opts)
@@ -644,17 +730,31 @@ local function delete_confirm_row(item)
   }, { key = "confirm-delete", gap = 8, align = "center", fill = "error/0.15", border = "error", borderWidth = 1, radius = 8, paddingH = 10, paddingV = 6 })
 end
 
-local function field_row(key, value, sensitive, copy_value, colors, row_id)
-  return row({
+local function field_row(key, value, sensitive, copy_value, colors, row_id, on_edit, on_delete)
+  local children = {
     col({
       label(key, { fontSize = 10, color = colors.muted, maxLines = 1 }),
       label(value, { fontSize = 12, fontFamily = "monospace", color = colors.text, maxLines = 1 }),
     }, { gap = 1, flexGrow = 1 }),
     icon("copy", tr("panel.field.copy"), function() copy_field(copy_value, sensitive, key) end),
-  }, { key = row_id or ("row-field-" .. key), gap = 8, align = "center", fill = "on_surface/0.06", radius = 8, paddingH = 10, paddingV = 6 })
+  }
+  if on_edit ~= nil then children[#children + 1] = icon("pencil", tr("panel.field.edit"), on_edit) end
+  if on_delete ~= nil then children[#children + 1] = icon("trash", tr("panel.field.remove"), on_delete) end
+  return row(children, { key = row_id or ("row-field-" .. key), gap = 4, align = "center", fill = "on_surface/0.06", radius = 8, paddingH = 10, paddingV = 6 })
 end
 
-local function add_field_pane(item)
+local function field_delete_confirm(item)
+  return row({
+    label(tr("panel.field.delete_confirm", { key = field_delete }) .. " " .. tr("panel.field.delete_warning"), { fontSize = 12, flexGrow = 1, maxLines = 2 }),
+    button(tr("panel.delete"), function() delete_field(item, field_delete) end, { variant = "destructive", controlSize = "sm", enabled = not field.busy }),
+    button(tr("panel.cancel"), function()
+      field_delete = nil
+      render()
+    end, { variant = "ghost", controlSize = "sm" }),
+  }, { key = "confirm-field-delete", gap = 8, align = "center", fill = "error/0.15", border = "error", borderWidth = 1, radius = 8, paddingH = 10, paddingV = 6 })
+end
+
+local function field_pane(item)
   local fill, colors = card_style()
   local fields = {
     input("field-name-" .. tostring(field.key), field.name, tr("panel.field.key"), field.focus == "name",
@@ -674,17 +774,17 @@ local function add_field_pane(item)
       end,
       { enabled = not field.busy }),
   }
-  return form_pane(tr("panel.field.add_title"), fields, field.error, {
+  return form_pane(tr(field.mode == "edit" and "panel.field.edit_title" or "panel.field.add_title"), fields, field.error, {
     button(tr("panel.field.save"), function() save_field(item) end, { variant = "primary", enabled = not field.busy, controlSize = "sm" }),
     button(tr("panel.field.cancel"), function()
       reset_field()
       render()
     end, { variant = "ghost", controlSize = "sm" }),
-  }, { key = "add-field-" .. item.id, width = "100%", fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, title_color = colors.text })
+  }, { key = "field-pane-" .. item.id .. "-" .. tostring(field.key), width = "100%", fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, title_color = colors.text })
 end
 
 local function secret_fields(item)
-  if field.open then return add_field_pane(item) end
+  if field.open then return field_pane(item) end
   local fill, colors = card_style()
   local entry = item.entry
   local revealed = reveal_name == item.payload.name and reveal_value ~= nil
@@ -692,7 +792,12 @@ local function secret_fields(item)
   if entry ~= nil then
     rows[1] = field_row(tr("panel.password_label"), revealed and reveal_value or string.rep("•", 8), true, entry.password, colors, "row-password")
     for _, entry_field in ipairs(entry.fields) do
-      rows[#rows + 1] = field_row(entry_field.key, entry_field.value, false, entry_field.value, colors)
+      rows[#rows + 1] = field_row(entry_field.key, entry_field.value, false, entry_field.value, colors, nil,
+        function() open_field(item, entry_field) end,
+        function()
+          field_delete = entry_field.key
+          render()
+        end)
     end
   end
   local header = {
@@ -768,6 +873,7 @@ local function preview_pane(item)
   }
   if item.kind == "secret" then
     children[#children + 1] = secret_fields(item)
+    if field_delete ~= nil then children[#children + 1] = field_delete_confirm(item) end
     children[#children + 1] = secret_actions(item)
     if pending_delete == item.payload.name then children[#children + 1] = delete_confirm_row(item) end
   else
@@ -775,6 +881,73 @@ local function preview_pane(item)
     children[#children + 1] = preview_footer(item)
   end
   return col(children, { key = "preview-" .. item.id, flexGrow = 1, gap = 10, align = "stretch" })
+end
+
+local function add_create_field()
+  if create.busy or #create.fields >= CREATE_FIELD_LIMIT then return end
+  create.field_seq = create.field_seq + 1
+  local id = create.field_seq
+  create.fields[#create.fields + 1] = { id = id, key = "", value = "" }
+  create.focus = "field:" .. id
+  create.key = create.key + 1
+  render()
+end
+
+local function create_field_row(entry, index)
+  local id = entry.id
+  return row({
+    input("create-field-key-" .. tostring(create.key) .. "-" .. tostring(id), entry.key, tr("panel.field.key"), create.focus == "field:" .. id,
+      function(value) entry.key = value end,
+      function(value)
+        entry.key = value
+        create.focus = "value:" .. id
+        create.key = create.key + 1
+        render()
+      end,
+      { enabled = not create.busy },
+      { flexGrow = 1 }),
+    input("create-field-value-" .. tostring(create.key) .. "-" .. tostring(id), entry.value,
+      entry.key == "username" and tr("panel.create.username") or tr("panel.field.value"),
+      create.focus == "value:" .. id,
+      function(value) entry.value = value end,
+      function(value)
+        entry.value = value
+        local next_entry = create.fields[index + 1]
+        if next_entry ~= nil then
+          create.focus = "field:" .. next_entry.id
+          create.key = create.key + 1
+          render()
+        else
+          save_created()
+        end
+      end,
+      { enabled = not create.busy },
+      { flexGrow = 1 }),
+    icon("close", tr("panel.field.remove"), function()
+      table.remove(create.fields, index)
+      create.focus = nil
+      create.key = create.key + 1
+      render()
+    end, { enabled = not create.busy }),
+  }, { gap = 6, align = "center" })
+end
+
+local function create_fields_section()
+  local rows = {}
+  for index, entry in ipairs(create.fields) do
+    rows[#rows + 1] = create_field_row(entry, index)
+  end
+  local children = {
+    row({
+      label(tr("panel.fields"), { fontSize = 12, fontWeight = "medium", color = "on_surface_variant" }),
+      ui.spacer({ flexGrow = 1 }),
+      button(tr("panel.field.add"), add_create_field, { glyph = "plus", variant = "ghost", controlSize = "sm", enabled = not create.busy and #create.fields < CREATE_FIELD_LIMIT }),
+    }, { gap = 8, align = "center" }),
+  }
+  if #rows > 0 then
+    children[#children + 1] = scroll(rows, { height = math.min(150, #rows * 44 + 4), gap = 6, align = "stretch" })
+  end
+  return col(children, { gap = 8, align = "stretch" })
 end
 
 local function create_pane()
@@ -795,18 +968,13 @@ local function create_pane()
       function(value) create.value = value end,
       function(value)
         create.value = value
-        create.focus = "user"
+        local first = create.fields[1]
+        create.focus = first ~= nil and ("value:" .. first.id) or nil
         create.key = create.key + 1
         render()
       end,
       { enabled = not create.busy, password = true }),
-    input("create-user-" .. tostring(create.key), create.user, tr("panel.create.username"), create.focus == "user",
-      function(value) create.user = value end,
-      function(value)
-        create.user = value
-        save_created()
-      end,
-      { enabled = not create.busy }),
+    create_fields_section(),
   }
   return form_pane(tr("panel.create_title"), fields, create.error, {
     button(create.overwrite and tr("panel.create_overwrite") or tr("panel.create_save"), save_created, { variant = "primary", enabled = not create.busy, controlSize = "sm" }),

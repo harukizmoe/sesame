@@ -142,6 +142,67 @@ function M.append_field(raw, key, value)
   return text .. "\n---\n" .. line .. "\n"
 end
 
+local function split_lines(text)
+  local lines = {}
+  for line in text:gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+  if text:sub(-1) ~= "\n" then lines[#lines + 1] = text:match("([^\n]*)$") end
+  return lines
+end
+
+local function body_of(text)
+  local start
+  if text:match("^%-%-%-\n") then
+    start = 5
+  else
+    local separator = text:find("\n%-%-%-\n", 1, false)
+    if separator then start = separator + 5 end
+  end
+  if start == nil then return nil, nil end
+  return text:sub(1, start - 1), text:sub(start)
+end
+
+local function join_body(lines, body)
+  local text = table.concat(lines, "\n")
+  if #lines > 0 and body:sub(-1) == "\n" then text = text .. "\n" end
+  return text
+end
+
+-- Replace the last matching field, matching the parser's last-wins rule.
+function M.set_field(raw, old_key, key, value)
+  local text = (type(raw) == "string" and raw or ""):gsub("\r\n", "\n")
+  local head, body = body_of(text)
+  if head == nil or type(old_key) ~= "string" then return M.append_field(text, key, value) end
+  local lines = split_lines(body)
+  local wanted = old_key:lower()
+  for i = #lines, 1, -1 do
+    local found = lines[i]:match("^%s*([%w_%.%-]+)%s*:%s*")
+    if found ~= nil and found:lower() == wanted then
+      local indent = lines[i]:match("^(%s*)") or ""
+      lines[i] = indent .. key .. ": " .. yaml_scalar(value)
+      return head .. join_body(lines, body)
+    end
+  end
+  return M.append_field(text, key, value)
+end
+
+-- Remove the last matching field line, leaving the rest of the entry intact.
+function M.delete_field(raw, key)
+  local text = (type(raw) == "string" and raw or ""):gsub("\r\n", "\n")
+  if type(key) ~= "string" then return text end
+  local head, body = body_of(text)
+  if head == nil then return text end
+  local lines = split_lines(body)
+  local wanted = key:lower()
+  for i = #lines, 1, -1 do
+    local found = lines[i]:match("^%s*([%w_%.%-]+)%s*:%s*")
+    if found ~= nil and found:lower() == wanted then
+      table.remove(lines, i)
+      return head .. join_body(lines, body)
+    end
+  end
+  return text
+end
+
 local function folder_of(name)
   return name:match("^(.*)/[^/]+$") or ""
 end
