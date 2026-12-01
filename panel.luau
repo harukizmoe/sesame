@@ -554,12 +554,22 @@ local function preview_actions(item)
       onClick = "onTypeSelected",
     })
   end
-  actions[#actions + 1] = ui.button({
-    glyph = "trash",
-    variant = "ghost",
-    tooltip = tr("panel.delete"),
-    onClick = "onDeleteSelected",
-  })
+  if item.source == "secret" then
+    actions[#actions + 1] = ui.button({
+      text = tr("panel.delete"),
+      glyph = "trash",
+      variant = "destructive",
+      controlSize = "sm",
+      onClick = "onDeleteSelected",
+    })
+  else
+    actions[#actions + 1] = ui.button({
+      glyph = "trash",
+      variant = "ghost",
+      tooltip = tr("panel.delete"),
+      onClick = "onDeleteSelected",
+    })
+  end
   actions[#actions + 1] = ui.button({
     glyph = "close",
     variant = "ghost",
@@ -729,7 +739,7 @@ render = function()
     }, rows)
   end
 
-  local tabs = ui.row({ gap = 6, align = "center" }, {
+  local tab_children = {
     ui.button({
       text = tr("panel.tab.clipboard") .. "  " .. tostring(#clips),
       variant = source == "clip" and "primary" or "ghost",
@@ -743,13 +753,24 @@ render = function()
       onClick = "onShowSecrets",
     }),
     ui.spacer({ flexGrow = 1 }),
-    ui.button({
-      glyph = "refresh",
-      variant = "ghost",
-      tooltip = tr("panel.refresh"),
-      onClick = "onRefresh",
-    }),
+  }
+  if source == "secret" then
+    tab_children[#tab_children + 1] = ui.button({
+      text = tr("panel.new"),
+      glyph = "plus",
+      variant = "secondary",
+      controlSize = "sm",
+      enabled = not creating,
+      onClick = "onNewSecret",
+    })
+  end
+  tab_children[#tab_children + 1] = ui.button({
+    glyph = "refresh",
+    variant = "ghost",
+    tooltip = tr("panel.refresh"),
+    onClick = "onRefresh",
   })
+  local tabs = ui.row({ gap = 6, align = "center" }, tab_children)
 
   panel.render(ui.row({ flexGrow = 1, gap = 14, align = "stretch" }, {
     ui.column({ width = LEFT_WIDTH, gap = 10, align = "stretch" }, {
@@ -1045,6 +1066,10 @@ end
 
 function onShowSecrets()
   show_source("secret")
+end
+
+function onNewSecret()
+  open_create()
 end
 
 function onEnter()
