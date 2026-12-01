@@ -13,6 +13,12 @@ local LEFT_WIDTH = 300
 local IMAGE_WIDTH = 560
 local IMAGE_HEIGHT = 420
 
+-- The preview card is a light frost in both themes, so its content uses dark
+-- text instead of the theme's on_surface, which is light in dark mode.
+local CARD_TEXT = "#2b2538"
+local CARD_MUTED = "#4d4560"
+local CARD_ACCENT = "#5b4b8a"
+
 -- A typing run is short. Remove a leftover temp file from a reload.
 local dataDir = noctalia.pluginDataDir()
 if dataDir then
@@ -381,20 +387,20 @@ local function preview_body(item)
   local text = is_text and item.payload.text or ""
   local shown = model.truncate(text, PREVIEW_CHARS)
   local text_children = {
-    ui.label({ text = shown, fontSize = 13 }),
+    ui.label({ text = shown, fontSize = 13, color = CARD_TEXT }),
   }
   if is_text and #shown < #text then
     text_children[#text_children + 1] = ui.label({
       text = tr("panel.truncated"),
       fontSize = 11,
-      color = "on_surface_variant",
+      color = CARD_MUTED,
     })
   end
 
   return ui.column({
     key = "preview-card",
     flexGrow = 1,
-    fill = "surface_container/0.55",
+    fill = "on_surface/0.08",
     border = "outline_variant/0.25",
     borderWidth = 1,
     radius = 12,
@@ -423,12 +429,12 @@ local function preview_body(item)
       justify = "center",
       gap = 8,
     }, {
-      ui.glyph({ name = "lock", size = 36, color = "primary" }),
-      ui.label({ text = tr("panel.secret_hidden"), fontWeight = "medium", fontSize = 14 }),
+      ui.glyph({ name = "lock", size = 36, color = CARD_ACCENT }),
+      ui.label({ text = tr("panel.secret_hidden"), fontWeight = "medium", fontSize = 14, color = CARD_TEXT }),
       ui.label({
         text = tr("panel.secret_hint"),
         fontSize = 12,
-        color = "on_surface_variant",
+        color = CARD_MUTED,
         textAlign = "center",
       }),
     }),
@@ -474,7 +480,7 @@ local function preview_pane(item)
     return ui.column({
       key = "preview-empty",
       flexGrow = 1,
-      fill = "surface_container/0.55",
+      fill = "on_surface/0.08",
       border = "outline_variant/0.25",
       borderWidth = 1,
       radius = 12,
@@ -483,12 +489,12 @@ local function preview_pane(item)
       align = "center",
       gap = 6,
     }, {
-      ui.glyph({ name = "search", size = 30, color = "on_surface_variant" }),
-      ui.label({ text = tr("panel.preview_empty_title"), fontWeight = "medium" }),
+      ui.glyph({ name = "search", size = 30, color = CARD_MUTED }),
+      ui.label({ text = tr("panel.preview_empty_title"), fontWeight = "medium", color = CARD_TEXT }),
       ui.label({
         text = tr("panel.preview_empty_hint"),
         fontSize = 12,
-        color = "on_surface_variant",
+        color = CARD_MUTED,
         textAlign = "center",
       }),
     })
