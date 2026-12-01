@@ -33,16 +33,17 @@ end
 local secrets, clips, visible = {}, {}, {}
 local source, query, selected = "clip", "", 1
 local input_key, refresh_token, entry_token = 0, 0, 0
+local generating, gen_token = false, 0
 local open = false
 local loading, load_failed = false, false
 local clicked = nil
 local reveal_name, reveal_value, reveal_token = nil, nil, 0
 local entry_cache = {}
 local pending_select, pending_delete, delete_busy = nil, nil, false
-local create = { open = false, key = 0, path = "", value = "", error = "", focus = "path", busy = false, overwrite = false, fields = {}, field_seq = 0 }
-local field = { open = false, key = 0, mode = "add", target = nil, name = "", value = "", error = "", focus = "name", busy = false }
+local create = { open = false, key = 0, path = "", value = "", kind = "password", reveal = false, error = "", focus = "path", busy = false, overwrite = false, fields = {}, field_seq = 0 }
+local field = { open = false, key = 0, mode = "add", target = nil, name = "", value = "", reveal = false, error = "", focus = "name", busy = false }
 local field_delete = nil
-local password_edit = { open = false, key = 0, value = "", error = "", busy = false }
+local password_edit = { open = false, key = 0, value = "", reveal = false, error = "", busy = false }
 
 local render, refresh, request_delete
 
@@ -236,9 +237,11 @@ local function copy_field(value, sensitive, label)
 end
 
 local function reset_field()
-  field = { open = false, key = field.key + 1, mode = "add", target = nil, name = "", value = "", error = "", focus = "name", busy = false }
-  password_edit = { open = false, key = password_edit.key + 1, value = "", error = "", busy = false }
+  field = { open = false, key = field.key + 1, mode = "add", target = nil, name = "", value = "", reveal = false, error = "", focus = "name", busy = false }
+  password_edit = { open = false, key = password_edit.key + 1, value = "", reveal = false, error = "", busy = false }
   field_delete = nil
+  -- A closed form must not take a generation that is still running.
+  generating, gen_token = false, gen_token + 1
 end
 
 local function hide_reveal(redraw)
@@ -321,6 +324,8 @@ local function reset_create(is_open)
     key = create.key + 1,
     path = "",
     value = "",
+    kind = "password",
+    reveal = false,
     error = "",
     focus = "path",
     busy = false,
@@ -328,6 +333,7 @@ local function reset_create(is_open)
     field_seq = 1,
     fields = { { id = 1, key = "", value = "" } },
   }
+  generating, gen_token = false, gen_token + 1
 end
 
 local function write_secret(prefix, name, content, done)
@@ -384,11 +390,15 @@ local function save_created()
     end
   end
 
+  local content = model.build_entry(create.value, fields)
+  -- Only a key carries a marker; a password entry looks exactly as it does today.
+  if create.kind == "key" then content = model.append_field(content, "kind", "key") end
+
   local function insert_created()
     create.busy = true
     create.error = ""
     render()
-    write_secret("new-secret", name, model.build_entry(create.value, fields), function(ok, reason)
+    write_secret("new-secret", name, content, function(ok, reason)
       create.busy = false
       if ok then
         reset_create()
@@ -530,6 +540,7 @@ local function open_field(item, entry_field)
     value = entry_field ~= nil and entry_field.value or "",
     error = "",
     focus = entry_field ~= nil and "value" or "name",
+    reveal = false,
     busy = false,
   }
   hide_reveal(false)
@@ -573,7 +584,7 @@ end
 local function open_password_edit(item)
   if create.open or item == nil or item.kind ~= "secret" then return end
   reset_field()
-  password_edit = { open = true, key = password_edit.key, value = "", error = "", busy = false }
+  password_edit = { open = true, key = password_edit.key, value = "", reveal = false, error = "", busy = false }
   hide_reveal(false)
   render()
 end
@@ -620,12 +631,87 @@ local function icon(glyph_name, tooltip, on_click, extra)
   return ui.button(props)
 end
 
+-- Flip a form's reveal and rebuild it; the key bump re-applies focus to the input.
+local function toggle_input_reveal(state)
+  state.reveal = state.reveal ~= true
+  state.key = state.key + 1
+  render()
+end
+
 local function input(key, value, placeholder, focus, on_change, on_submit, extra, box_extra)
+  extra = extra or {}
+  local reveal = extra.reveal
   local props = { key = key, value = value, placeholder = placeholder, focus = focus, frameVisible = false, controlSize = "sm", onChange = on_change, onSubmit = on_submit }
-  for k, v in pairs(extra or {}) do props[k] = v end
+  for k, v in pairs(extra) do
+    if k ~= "reveal" then props[k] = v end
+  end
   local box = { fill = "on_surface/0.08", radius = 8, paddingH = 10, paddingV = 5, border = "outline_variant/0.35", borderWidth = 1, align = "stretch" }
   for k, v in pairs(box_extra or {}) do box[k] = v end
-  return col({ ui.input(props) }, box)
+  if reveal == nil then return col({ ui.input(props) }, box) end
+  -- Masking follows the eye: only this toggle can unmask the field.
+  props.password = reveal.value ~= true
+  if box.flex == nil then box.flex = 1 end
+  return row({
+    col({ ui.input(props) }, box),
+    icon(reveal.value == true and "eye-off" or "eye", tr(reveal.value == true and "panel.hide" or "panel.reveal"), reveal.on_toggle,
+      { enabled = props.enabled ~= false }),
+  }, { gap = 6, align = "center" })
+end
+
+-- Generated material comes from the system CSPRNG, never Lua's math.random.
+local GENERATORS = {
+  password = [[openssl rand -base64 48 | tr -d "=+/\n" | cut -c1-24]],
+  key = [[openssl rand -base64 32 | tr -d "\n"]],
+}
+
+-- Absent YAML `kind` means password; anything that is not exactly `key` counts
+-- as a password too.
+local function entry_kind(entry)
+  if entry == nil then return "password" end
+  local value = model.field_by_key(entry.fields, "kind")
+  if type(value) == "string" and value:lower() == "key" then return "key" end
+  return "password"
+end
+
+-- Fill a value from the CSPRNG. `done` gets the text, or nil when the command
+-- failed or printed nothing. A result whose form was reset meanwhile is dropped.
+local function generate(kind, done)
+  local command = GENERATORS[kind]
+  if command == nil or generating then return end
+  generating = true
+  gen_token = gen_token + 1
+  local token = gen_token
+  render()
+  run({ "sh", "-c", command }, function(result, ok)
+    if token ~= gen_token then return end
+    generating = false
+    local value = ok and ((result.stdout or ""):gsub("%s+", "")) or ""
+    done(value ~= "" and value or nil)
+  end)
+end
+
+-- `state` is a form table with value, error, key and busy.
+local function accept_generated(state, value)
+  if value == nil then
+    state.error = tr("panel.generate.failed")
+  else
+    state.value = value
+    state.error = ""
+  end
+  state.key = state.key + 1
+  render()
+end
+
+-- Two ghost buttons under a value input. `stored_kind` renders the matching one
+-- as primary when the entry already carries a kind.
+local function generate_row(state, stored_kind)
+  local enabled = not generating and not state.busy
+  return row({
+    button(tr("panel.generate.password"), function() generate("password", function(value) accept_generated(state, value) end) end,
+      { glyph = "dice", variant = stored_kind == "password" and "primary" or "ghost", controlSize = "sm", enabled = enabled }),
+    button(tr("panel.generate.key"), function() generate("key", function(value) accept_generated(state, value) end) end,
+      { glyph = "key", variant = stored_kind == "key" and "primary" or "ghost", controlSize = "sm", enabled = enabled }),
+  }, { gap = 6, align = "center" })
 end
 
 local function form_pane(title, fields, error, actions, opts)
@@ -666,10 +752,15 @@ local function item_meta(item)
 end
 
 local function render_row(item, index)
+  local known = item.kind == "secret" and (item.entry or entry_cache[item.payload.name]) or nil
+  local title = label(item.kind == "image" and tr("panel.image") or item.title, { maxLines = 1, fontWeight = index == selected and "medium" or "regular" })
+  local title_line = entry_kind(known) == "key"
+    and row({ title, label(tr("panel.kind.key"), { fontSize = 10, color = "on_surface_variant" }) }, { gap = 6, align = "center" })
+    or title
   local children = {
     glyph(item.kind == "image" and "photo" or item.kind == "secret" and "key" or "file-text", 16, item.kind == "secret" and "primary" or "on_surface_variant"),
     col({
-      label(item.kind == "image" and tr("panel.image") or item.title, { maxLines = 1, fontWeight = index == selected and "medium" or "regular" }),
+      title_line,
       label(item_meta(item), { fontSize = 11, color = "on_surface_variant", maxLines = 1 }),
     }, { gap = 1, flexGrow = 1 }),
   }
@@ -775,14 +866,18 @@ local function delete_confirm_row(item)
   }, { key = "confirm-delete", gap = 8, align = "center", fill = "error/0.15", border = "error", borderWidth = 1, radius = 8, paddingH = 10, paddingV = 6 })
 end
 
-local function field_row(key, value, sensitive, copy_value, colors, row_id, on_edit, on_delete)
+local function field_row(key, value, sensitive, copy_value, colors, row_id, on_edit, on_delete, reveal)
   local children = {
     col({
       label(key, { fontSize = 10, color = colors.muted, maxLines = 1 }),
       label(value, { fontSize = 12, fontFamily = "monospace", color = colors.text, maxLines = 1 }),
     }, { gap = 1, flexGrow = 1 }),
-    icon("copy", tr("panel.field.copy"), function() copy_field(copy_value, sensitive, key) end),
   }
+  if reveal ~= nil then
+    children[#children + 1] = icon(reveal.shown == true and "eye-off" or "eye",
+      tr(reveal.shown == true and "panel.hide" or "panel.reveal"), reveal.on_toggle)
+  end
+  children[#children + 1] = icon("copy", tr("panel.field.copy"), function() copy_field(copy_value, sensitive, key) end)
   if on_edit ~= nil then children[#children + 1] = icon("pencil", tr("panel.field.edit"), on_edit) end
   if on_delete ~= nil then children[#children + 1] = icon("trash", tr("panel.field.remove"), on_delete) end
   return row(children, { key = row_id or ("row-field-" .. key), gap = 4, align = "center", fill = "on_surface/0.06", radius = 8, paddingH = 10, paddingV = 6 })
@@ -817,7 +912,8 @@ local function field_pane(item)
         field.value = value
         save_field(item)
       end,
-      { enabled = not field.busy }),
+      { enabled = not field.busy, reveal = { value = field.reveal, on_toggle = function() toggle_input_reveal(field) end } }),
+    generate_row(field),
   }
   return form_pane(tr(field.mode == "edit" and "panel.field.edit_title" or "panel.field.add_title"), fields, field.error, {
     button(tr("panel.field.save"), function() save_field(item) end, { variant = "primary", enabled = not field.busy, controlSize = "sm" }),
@@ -837,7 +933,8 @@ local function password_edit_pane(item)
         password_edit.value = value
         save_password(item)
       end,
-      { enabled = not password_edit.busy, password = true }),
+      { enabled = not password_edit.busy, reveal = { value = password_edit.reveal, on_toggle = function() toggle_input_reveal(password_edit) end } }),
+    generate_row(password_edit, entry_kind(item.entry)),
     label(tr("panel.password.hint"), { fontSize = 11, color = colors.muted, maxLines = 2 }),
   }
   return form_pane(tr("panel.password.edit_title"), fields, password_edit.error, {
@@ -857,8 +954,8 @@ local function secret_fields(item)
   local revealed = reveal_name == item.payload.name and reveal_value ~= nil
   local rows = {}
   if entry ~= nil then
-    rows[1] = field_row(tr("panel.password_label"), revealed and reveal_value or string.rep("•", 8), true, entry.password, colors, "row-password",
-      function() open_password_edit(item) end)
+    rows[1] = field_row(tr(entry_kind(entry) == "key" and "panel.kind.key" or "panel.kind.password"), revealed and reveal_value or string.rep("•", 8), true, entry.password, colors, "row-password",
+      function() open_password_edit(item) end, nil, { shown = revealed, on_toggle = function() toggle_reveal(item) end })
     for _, entry_field in ipairs(entry.fields) do
       rows[#rows + 1] = field_row(entry_field.key, entry_field.value, false, entry_field.value, colors, nil,
         function() open_field(item, entry_field) end,
@@ -897,7 +994,6 @@ end
 
 local function secret_actions(item)
   local fill, colors = card_style()
-  local revealed = reveal_name == item.payload.name and reveal_value ~= nil
   local function pair(first, second) return row({ first, second }, { gap = 6, align = "stretch" }) end
   local children = {
     row({
@@ -912,10 +1008,7 @@ local function secret_actions(item)
       button(tr("panel.copy_secret"), function() activate_current("copy") end, { glyph = "copy", variant = "primary", flexGrow = 1, contentAlign = "start" }),
       button(tr("panel.paste_secret"), function() activate_current("paste") end, { glyph = "clipboard", flexGrow = 1, contentAlign = "start" })
     ),
-    pair(
-      button(tr("panel.type_secret"), function() activate_current("type") end, { glyph = "keyboard", flexGrow = 1, contentAlign = "start" }),
-      button(revealed and tr("panel.hide") or tr("panel.reveal"), function() toggle_reveal(item) end, { glyph = revealed and "eye-off" or "eye", flexGrow = 1, contentAlign = "start" })
-    ),
+    row({ button(tr("panel.type_secret"), function() activate_current("type") end, { glyph = "keyboard", flexGrow = 1, contentAlign = "start" }) }, { gap = 6, align = "stretch" }),
     button(tr("panel.delete_secret"), delete_current, { glyph = "trash", variant = "destructive", contentAlign = "start" }),
   }
   return col(children, { key = "secret-actions", flexGrow = 0, fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, gap = 10, align = "stretch" })
@@ -949,6 +1042,32 @@ local function preview_pane(item)
     children[#children + 1] = preview_footer(item)
   end
   return col(children, { key = "preview-" .. item.id, flexGrow = 1, gap = 10, align = "stretch" })
+end
+
+local function fill_create_field(entry, value)
+  if value == nil then
+    create.error = tr("panel.generate.failed")
+  else
+    entry.value = value
+    create.error = ""
+  end
+  create.key = create.key + 1
+  render()
+end
+
+local function create_kind_row()
+  local function choose(kind)
+    return function()
+      if create.busy or create.kind == kind then return end
+      create.kind = kind
+      create.key = create.key + 1
+      render()
+    end
+  end
+  return row({
+    button(tr("panel.kind.password"), choose("password"), { variant = create.kind == "password" and "primary" or "ghost", controlSize = "sm", enabled = not create.busy }),
+    button(tr("panel.kind.key"), choose("key"), { variant = create.kind == "key" and "primary" or "ghost", controlSize = "sm", enabled = not create.busy }),
+  }, { gap = 6, align = "center" })
 end
 
 local function add_create_field()
@@ -990,6 +1109,12 @@ local function create_field_row(entry, index)
       end,
       { enabled = not create.busy },
       { flexGrow = 1 }),
+    icon("dice", tr("panel.generate.password"), function()
+      generate("password", function(value) fill_create_field(entry, value) end)
+    end, { enabled = not create.busy and not generating }),
+    icon("key", tr("panel.generate.key"), function()
+      generate("key", function(value) fill_create_field(entry, value) end)
+    end, { enabled = not create.busy and not generating }),
     icon("close", tr("panel.field.remove"), function()
       table.remove(create.fields, index)
       create.focus = nil
@@ -1031,6 +1156,7 @@ local function create_pane()
         render()
       end,
       { enabled = not create.busy }),
+    create_kind_row(),
     input("create-password-" .. tostring(create.key), create.value, tr("panel.create_password_placeholder"), create.focus == "password",
       function(value) create.value = value end,
       function(value)
@@ -1040,7 +1166,8 @@ local function create_pane()
         create.key = create.key + 1
         render()
       end,
-      { enabled = not create.busy, password = true }),
+      { enabled = not create.busy, reveal = { value = create.reveal, on_toggle = function() toggle_input_reveal(create) end } }),
+    generate_row(create),
     create_fields_section(),
   }
   return form_pane(tr("panel.create_title"), fields, create.error, {

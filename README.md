@@ -84,8 +84,10 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
 - A value copied from gopass is suppressed from the history by digest. After
   `copy_clear_seconds` (default 45) the service clears the clipboard if it still
   holds that value. Set the setting to 0 to keep the value in the clipboard.
-- History persists to disk only when `persist_history` is on. Only text is saved;
-  images never outlive the session.
+- History persists to disk when `persist_history` is on, which is the default.
+  Only text is saved; images never outlive the session. The file is encrypted
+  with AES-256-CBC under a key kept in gopass, `personal/sesame-history-key`,
+  which is created on first use and never written to the plugin data directory.
 
 ## Settings
 
@@ -94,7 +96,7 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
 | `history_limit` | int | 200 | Clipboard entries kept |
 | `copy_clear_seconds` | int | 45 | Seconds before a copied password is cleared |
 | `default_action` | select | copy | Enter copies or types |
-| `persist_history` | bool | false | Save clipboard text history to disk |
+| `persist_history` | bool | true | Save clipboard text history to disk, encrypted |
 
 ## Development
 

@@ -53,7 +53,7 @@ key = "persist_history"
 type = "bool"
 label_key = "settings.persist_history.label"
 description_key = "settings.persist_history.description"
-default = false
+default = true
 
 [[panel]]
 id = "pick"

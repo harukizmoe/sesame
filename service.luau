@@ -1,7 +1,9 @@
 --!nonstrict
 -- Clipboard history, owned by exactly one writer: this service.
--- Text stays in memory unless `persist_history` is on. Images are cached files
--- that are deleted when they leave the list or the service stops.
+-- Text lives in memory and, with `persist_history` on, is mirrored to
+-- history.enc: AES-256-CBC under a local 0600 key, with no plaintext file left
+-- behind. Images are cached files that are deleted when they leave the list or
+-- the service stops.
 -- The panel publishes delete, pin, and secret-digest requests; it never edits
 -- the list itself.
 
@@ -12,11 +14,26 @@ local IMAGE_PROBE_MS = 2000
 local IMAGE_MIMES = { "image/png", "image/jpeg", "image/webp" }
 local IMAGE_EXT = { ["image/png"] = "png", ["image/jpeg"] = "jpg", ["image/webp"] = "webp" }
 
+-- The history key lives in gopass, never in the plugin data directory. openssl
+-- takes it on stdin, so it is in no file and no environment.
+local KEY_NAME = "personal/sesame-history-key"
+-- $1 key, $2 plaintext in, $3 ciphertext out (enc); $2 base64 ciphertext in,
+-- $3 scratch for the decoded ciphertext (dec). The plaintext only ever crosses a
+-- pipe or stdout, and the encrypted temporary is removed whatever happens.
+local ENC_CMD = 'printf "%s\n" "$1" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass stdin -in "$2" | base64 -w0 > "$3"; rc=$?; rm -f "$2"; [ $rc -eq 0 ] && chmod 600 "$3"; exit $rc'
+local DEC_CMD = 'base64 -d "$2" > "$3" && printf "%s\n" "$1" | openssl enc -d -aes-256-cbc -pbkdf2 -pass stdin -in "$3"; rc=$?; rm -f "$3"; exit $rc'
+
 local history = {}
 local last_text, last_image_hash = nil, nil
 local last_image_probe, image_probe_busy = 0, false
 local last_focus_id, focus_busy, last_focus_poll = nil, false, 0
-local limit, persist, data_path, image_dir = 200, false, nil, nil
+local limit, persist = 200, false
+local data_dir, plain_path, enc_path, tmp_path, dec_path, image_dir
+-- Held only in this process, fetched from gopass on enable. Never written.
+local history_key = nil
+-- idle | loading | ready | blocked. Only `ready` may write history.enc.
+local load_state = "idle"
+local save_busy, save_dirty = false, false
 
 local function run(argv, done)
   local function finish(result)
@@ -51,8 +68,17 @@ local function trim_to_limit()
   end
 end
 
-local function save()
-  if not persist or not data_path then return end
+local function save(done)
+  if load_state ~= "ready" or data_dir == nil or history_key == nil then
+    if done then done(false) end
+    return
+  end
+  if save_busy then
+    -- One encrypt at a time; another pass after it lands keeps the newest rows.
+    save_dirty = true
+    if done then done(false) end
+    return
+  end
   local rows = {}
   for _, entry in ipairs(history) do
     if entry.text ~= nil then
@@ -62,10 +88,25 @@ local function save()
   local encoded = noctalia.json.encode(rows)
   if not encoded then
     noctalia.log("sesame: could not encode history")
+    if done then done(false) end
     return
   end
-  local ok, err = noctalia.writeFile(data_path, encoded)
-  if not ok then noctalia.log("sesame: could not save history: " .. tostring(err)) end
+  local ok, err = noctalia.writeFile(tmp_path, encoded)
+  if not ok then
+    noctalia.log("sesame: could not save history: " .. tostring(err))
+    if done then done(false) end
+    return
+  end
+  save_busy = true
+  run({ "sh", "-c", ENC_CMD, "sh", history_key, tmp_path, enc_path }, function(_, encrypted)
+    save_busy = false
+    if not encrypted then noctalia.log("sesame: could not encrypt history") end
+    if done then done(encrypted) end
+    if save_dirty then
+      save_dirty = false
+      save()
+    end
+  end)
 end
 
 local function publish()
@@ -85,11 +126,9 @@ local function publish()
   noctalia.state.set("history", copy)
 end
 
-local function load_file()
-  if not persist or not data_path then return end
-  local raw = noctalia.readFile(data_path)
-  if not raw then return end
-  local decoded = noctalia.json.decode(raw)
+-- Same validation the plaintext loader used; decrypted rows and migrated
+-- history.json rows both come through here.
+local function merge_rows(decoded)
   if type(decoded) ~= "table" then return end
   local seen = {}
   for _, entry in ipairs(history) do
@@ -106,6 +145,91 @@ local function load_file()
   trim_to_limit()
 end
 
+local function block(reason)
+  load_state = "blocked"
+  noctalia.log("sesame: " .. reason)
+end
+
+-- gopass holds the key. Read it once, creating the entry on first use.
+local function load_key(done)
+  if history_key ~= nil then
+    done(history_key)
+    return
+  end
+  local function read_key(then_do)
+    run({ "gopass", "show", "-o", KEY_NAME }, function(result, ok)
+      local key = ok and ((result.stdout or ""):gsub("%s+$", "")) or ""
+      -- Explicit, because `key == "" and nil or key` yields "" in Lua.
+      if key == "" then
+        then_do(nil)
+      else
+        then_do(key)
+      end
+    end)
+  end
+  read_key(function(key)
+    if key ~= nil then
+      history_key = key
+      done(key)
+      return
+    end
+    run({ "gopass", "generate", "-n", KEY_NAME, "32" }, function(_, generated)
+      if not generated then
+        done(nil)
+        return
+      end
+      read_key(function(retry)
+        if retry ~= nil then history_key = retry end
+        done(retry)
+      end)
+    end)
+  end)
+end
+
+-- A history.json from before encryption existed. Rewrite it encrypted, and drop
+-- the plaintext only once the encrypt exited 0.
+local function migrate()
+  local raw = plain_path and noctalia.readFile(plain_path)
+  merge_rows(raw and noctalia.json.decode(raw) or nil)
+  load_state = "ready"
+  publish()
+  save(function(encrypted)
+    if encrypted and plain_path then noctalia.removeFile(plain_path) end
+  end)
+end
+
+local function start_persist()
+  load_state = "loading"
+  -- A crash can leave the previous temporaries behind; the decrypt scratch holds
+  -- ciphertext only, the encrypt scratch holds plaintext.
+  if tmp_path then noctalia.removeFile(tmp_path) end
+  if dec_path then noctalia.removeFile(dec_path) end
+  load_key(function(key)
+    if key == nil then
+      block("could not read or create " .. KEY_NAME .. "; history stays in memory")
+      return
+    end
+    if enc_path == nil or not noctalia.fileExists(enc_path) then
+      migrate()
+      return
+    end
+    run({ "sh", "-c", DEC_CMD, "sh", key, enc_path, dec_path }, function(result, decrypted)
+      if not decrypted then
+        block("could not decrypt history.enc; leaving it untouched")
+        return
+      end
+      local decoded = noctalia.json.decode(result.stdout or "")
+      if type(decoded) ~= "table" then
+        block("history.enc did not decode; leaving it untouched")
+        return
+      end
+      merge_rows(decoded)
+      load_state = "ready"
+      publish()
+    end)
+  end)
+end
+
 local function clean_image_dir()
   local dir = noctalia.pluginDataDir()
   if not dir then return end
@@ -120,14 +244,24 @@ local function apply_config()
   limit = math.max(1, math.floor(tonumber(noctalia.getConfig("history_limit")) or 200))
   local want_persist = noctalia.getConfig("persist_history") == true
   local dir = noctalia.pluginDataDir()
-  data_path = dir and (dir .. "/history.json") or nil
+  data_dir = dir
+  plain_path = dir and (dir .. "/history.json") or nil
+  enc_path = dir and (dir .. "/history.enc") or nil
+  tmp_path = dir and (dir .. "/history.tmp") or nil
+  dec_path = dir and (dir .. "/history.dec") or nil
   if want_persist and not persist then
     persist = true
-    load_file()
-    save()
+    if dir then
+      start_persist()
+    else
+      noctalia.log("sesame: no plugin data directory; history stays in memory")
+    end
   elseif persist and not want_persist then
     persist = false
-    if data_path and noctalia.fileExists(data_path) then noctalia.removeFile(data_path) end
+    for _, path in ipairs({ enc_path, plain_path }) do
+      if path and noctalia.fileExists(path) then noctalia.removeFile(path) end
+    end
+    load_state = "idle"
   end
   trim_to_limit()
   save()

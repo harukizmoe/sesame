@@ -18,7 +18,7 @@
     },
     "persist_history": {
       "label": "把剪贴板历史存到磁盘",
-      "description": "默认关闭。文件是插件数据目录里的明文，关闭此项时会被删除。"
+      "description": "默认开启。只保存文本，用存放在 gopass 里的密钥加密。关闭此项会删除已保存的历史。"
     }
   },
   "panel": {
@@ -95,7 +95,15 @@
     "hide": "隐藏密码",
     "reveal_hint": "15 秒后自动隐藏",
     "fields": "字段",
-    "password_label": "密码",
+    "kind": {
+      "key": "密钥",
+      "password": "密码"
+    },
+    "generate": {
+      "password": "生成密码",
+      "key": "生成密钥",
+      "failed": "生成失败，请重试。"
+    },
     "field": {
       "copy": "复制字段",
       "copy_done": "{field} 已复制",

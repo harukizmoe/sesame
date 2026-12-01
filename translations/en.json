@@ -18,7 +18,7 @@
     },
     "persist_history": {
       "label": "Save clipboard history to disk",
-      "description": "Off by default. The file is plain text inside the plugin data directory and is deleted when you turn this off."
+      "description": "On by default. Only text is saved, encrypted with a key kept in gopass. Turning this off deletes the saved history."
     }
   },
   "panel": {
@@ -95,7 +95,15 @@
     "hide": "Hide password",
     "reveal_hint": "Hides in 15 seconds",
     "fields": "Fields",
-    "password_label": "Password",
+    "kind": {
+      "key": "Key",
+      "password": "Password"
+    },
+    "generate": {
+      "password": "Generate password",
+      "key": "Generate key",
+      "failed": "Could not generate a value."
+    },
     "field": {
       "copy": "Copy field",
       "copy_done": "{field} copied",
