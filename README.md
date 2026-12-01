@@ -56,11 +56,10 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
   Pinned rows stay at the top, are never trimmed off the list, and keep their pin
   when the same text is copied again. Pins follow `persist_history`: with it off,
   they last for the session.
-- **Passwords** lists gopass entry names. The right pane shows the entry path and
-  a masked placeholder. A password is decrypted only when you press Enter, so the
-  preview shows the password masked plus every YAML field, each with its own
-  copy button. Fields load lazily for the selected entry and stay cached, so
-  opening the list never decrypts every entry. Ctrl+n or the New password
+- **Passwords** lists gopass entry names. The right pane shows the entry's YAML
+  fields and a masked password, each with its own copy button. Fields load with
+  `gopass show -n` for the selected entry and stay cached, so opening the list
+  never decrypts every entry. The password is revealed only on request. Ctrl+n or the New password
   button under the list opens an inline form with an optional username; Ctrl+d
   or the Delete button asks for confirmation before `gopass rm`. Add field
   appends a single `key: value` line to the entry. Show password decrypts only
@@ -73,10 +72,11 @@ Bind that command to a shortcut in niri, or add a bar widget that calls
   Images are written to `images/` under the plugin data directory, capped at 20,
   and deleted when they leave the list or the service stops. Pinned entries are
   exempt from both the entry cap and the image cap.
-- The `pick` panel lists gopass names with `gopass ls --flat`. It fetches a value
-  with `gopass show -o <name>` only when you activate that row. A new entry is
-  written to the plugin data directory, inserted with `gopass insert` reading the
-  value from stdin, and the temporary file is always removed. The password never
+- The `pick` panel lists gopass names with `gopass ls --flat`. It reads the
+  selected entry's fields with `gopass show -n`; copy and paste fetch the value
+  with `gopass show -o` only when you activate that row. A new entry is written
+  to the plugin data directory, inserted with `gopass insert` reading the value
+  from stdin, and the temporary file is always removed. The password never
   appears in a command argument, a log, or a notification.
 - A value copied from gopass is suppressed from the history by digest. After
   `copy_clear_seconds` (default 45) the service clears the clipboard if it still

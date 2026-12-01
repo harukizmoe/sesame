@@ -1,58 +1,44 @@
 --!nonstrict
 -- Pure item model: clipboard text, clipboard images, and gopass names share
--- one row type with a `kind` discriminator. Nothing here touches the host
--- beyond the scorer passed to `filter`, so the module also runs under plain
--- Lua 5.4 for the unit test.
+-- one row type. Nothing here touches the host, so it runs under Lua 5.4.
 
 local M = {}
-
 local PREVIEW_CHARS = 120
 local MAX_TEXT_BYTES = 65536
 M.MAX_TEXT_BYTES = MAX_TEXT_BYTES
 
-local function trim(text)
-  return (text:gsub("^%s+", ""):gsub("%s+$", ""))
-end
+local function trim(text) return (text:gsub("^%s+", ""):gsub("%s+$", "")) end
 
 function M.hash(text)
   local h = 5381
-  for i = 1, #text do
-    h = (h * 33 + string.byte(text, i)) % 4294967296
-  end
+  for i = 1, #text do h = (h * 33 + string.byte(text, i)) % 4294967296 end
   return h
+end
+
+local function cut(text, max)
+  if max == nil or #text <= max then return text end
+  if utf8 and utf8.offset then
+    local boundary = utf8.offset(text, max + 1)
+    if boundary then return text:sub(1, boundary - 1) end
+  end
+  return text:sub(1, max)
 end
 
 -- One line of visible text, cut on a UTF-8 boundary.
 function M.preview(text, maxChars)
-  if type(text) ~= "string" then
-    return ""
-  end
-  local line = text:gsub("[%z\1-\31\127]+", " ")
-  line = trim((line:gsub("%s+", " ")))
+  if type(text) ~= "string" then return "" end
+  local line = trim((text:gsub("[%z\1-\31\127]+", " "):gsub("%s+", " ")))
   local limit = maxChars or PREVIEW_CHARS
-  if #line <= limit then
-    return line
-  end
-  if utf8 and utf8.offset then
-    local boundary = utf8.offset(line, limit + 1)
-    if boundary then
-      return line:sub(1, boundary - 1) .. "..."
-    end
-  end
-  return line:sub(1, limit) .. "..."
+  return cut(line, limit) .. (#line > limit and "..." or "")
 end
 
 -- `gopass ls --flat`, one name per line.
 function M.parse_list(stdout)
   local names = {}
-  if type(stdout) ~= "string" then
-    return names
-  end
+  if type(stdout) ~= "string" then return names end
   for line in stdout:gmatch("[^\r\n]+") do
     local name = trim(line)
-    if name ~= "" and name:sub(1, 1) ~= "#" then
-      names[#names + 1] = name
-    end
+    if name ~= "" and name:sub(1, 1) ~= "#" then names[#names + 1] = name end
   end
   return names
 end
@@ -63,9 +49,7 @@ local function unquote(value)
     local first = value:sub(1, 1)
     if (first == '"' or first == "'") and value:sub(-1) == first then
       value = value:sub(2, -2)
-      if first == '"' then
-        value = value:gsub('\\"', '"'):gsub("\\\\", "\\")
-      end
+      if first == '"' then value = value:gsub('\\"', '"'):gsub("\\\\", "\\") end
     end
   end
   return value
@@ -73,45 +57,37 @@ end
 
 local function yaml_scalar(value)
   local text = tostring(value or "")
-  local needs_quote = text == ""
-    or text:find('[%s:#%[%]%{%},&%*!|>"\']') ~= nil
-    or text:find("[\128-\255]") ~= nil
-  if needs_quote then
-    return '"' .. text:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
-  end
+  local quote = text == "" or text:find('[%s:#%[%]%{%},&%*!|>"\']') ~= nil or text:find("[\128-\255]") ~= nil
+  if quote then return '"' .. text:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"' end
   return text
 end
 
 -- gopass entry: first line is the password; an optional `---` line starts a
--- YAML body of single-line `key: value` fields. Returns
--- { password = string, fields = { { key, value }... }, plain = bool }.
+-- YAML body of single-line `key: value` fields.
 function M.parse_entry(stdout)
-  local text = type(stdout) == "string" and stdout or ""
-  text = text:gsub("\r\n", "\n")
-
-  local password
-  local body = ""
-  local plain = false
-  if text:match("^%-%-%-\n") then
-    password = ""
-    body = text:sub(5)
+  local text = (type(stdout) == "string" and stdout or ""):gsub("\r\n", "\n")
+  local password, body, plain = "", "", false
+  local start = text:find("^%-%-%-\n") and 5
+  if start then
+    body = text:sub(start)
   else
-    local sep_start = text:find("\n%-%-%-\n", 1, false)
-    local sep_tail = text:find("\n%-%-%-$", 1, false)
-    if sep_start then
-      password = text:sub(1, sep_start - 1)
-      body = text:sub(sep_start + 5)
-    elseif sep_tail then
-      password = text:sub(1, sep_tail - 1)
+    start = text:find("\n%-%-%-\n", 1, false)
+    if start then
+      password = text:sub(1, start - 1)
+      body = text:sub(start + 5)
     else
-      plain = true
-      password = text:match("^([^\n]*)") or ""
+      local tail = text:find("\n%-%-%-$", 1, false)
+      if tail then
+        password = text:sub(1, tail - 1)
+      else
+        plain = true
+        password = text:match("^([^\n]*)") or ""
+      end
     end
   end
-  password = (password or ""):gsub("\n+$", "")
+  password = password:gsub("\n+$", "")
 
-  local fields = {}
-  local index = {}
+  local fields, index = {}, {}
   for line in body:gmatch("[^\n]+") do
     line = line:gsub("\r$", "")
     if line:match("^%s*$") == nil and line:match("^%s*#") == nil then
@@ -130,33 +106,30 @@ function M.parse_entry(stdout)
       end
     end
   end
-
   return { password = password, fields = fields, plain = plain }
 end
 
 function M.field_by_key(fields, key)
-  if type(key) ~= "string" then
-    return nil
-  end
+  if type(key) ~= "string" then return nil end
   local wanted = key:lower()
   for _, field in ipairs(fields or {}) do
-    if field.key:lower() == wanted then
-      return field.value
-    end
+    if field.key:lower() == wanted then return field.value end
   end
-  return nil
 end
 
-function M.build_entry(password, fields)
+local function yaml_lines(fields)
   local lines = {}
   for _, field in ipairs(fields or {}) do
     if type(field.key) == "string" and field.key ~= "" then
       lines[#lines + 1] = field.key .. ": " .. yaml_scalar(field.value)
     end
   end
-  if #lines == 0 then
-    return password or ""
-  end
+  return lines
+end
+
+function M.build_entry(password, fields)
+  local lines = yaml_lines(fields)
+  if #lines == 0 then return password or "" end
   return (password or "") .. "\n---\n" .. table.concat(lines, "\n") .. "\n"
 end
 
@@ -165,15 +138,12 @@ function M.append_field(raw, key, value)
   local line = key .. ": " .. yaml_scalar(value)
   local has_body = text:match("\n%-%-%-\n") ~= nil or text:match("^%-%-%-\n") ~= nil
   text = text:gsub("\n+$", "")
-  if has_body then
-    return text .. "\n" .. line .. "\n"
-  end
+  if has_body then return text .. "\n" .. line .. "\n" end
   return text .. "\n---\n" .. line .. "\n"
 end
 
 local function folder_of(name)
-  local folder = name:match("^(.*)/[^/]+$")
-  return folder or ""
+  return name:match("^(.*)/[^/]+$") or ""
 end
 
 function M.secret_item(name, fields)
@@ -218,82 +188,48 @@ end
 
 -- Unit and count for a translated relative time.
 function M.age(ts, now)
-  if type(ts) ~= "number" then
-    return nil
-  end
+  if type(ts) ~= "number" then return nil end
   local seconds = math.max(0, math.floor((now - ts) / 1000))
-  if seconds < 60 then
-    return { key = "now", count = 0 }
-  end
-  local minutes = math.floor(seconds / 60)
-  if minutes < 60 then
-    return { key = "minutes", count = minutes }
-  end
-  local hours = math.floor(minutes / 60)
-  if hours < 48 then
-    return { key = "hours", count = hours }
-  end
+  if seconds < 60 then return { key = "now", count = 0 } end
+  if seconds < 3600 then return { key = "minutes", count = math.floor(seconds / 60) } end
+  local hours = math.floor(seconds / 3600)
+  if hours < 48 then return { key = "hours", count = hours } end
   return { key = "days", count = math.floor(hours / 24) }
 end
 
--- Cut to a character budget without splitting a UTF-8 sequence.
 function M.truncate(text, maxChars)
-  if type(text) ~= "string" then
-    return ""
-  end
-  if maxChars == nil or #text <= maxChars then
-    return text
-  end
-  if utf8 and utf8.offset then
-    local boundary = utf8.offset(text, maxChars + 1)
-    if boundary then
-      return text:sub(1, boundary - 1)
-    end
-  end
-  return text:sub(1, maxChars)
+  if type(text) ~= "string" then return "" end
+  return cut(text, maxChars)
 end
 
 function M.size_label(bytes)
   local value = tonumber(bytes) or 0
-  if value < 1024 then
-    return tostring(math.floor(value)) .. " B"
-  end
-  if value < 1024 * 1024 then
-    return string.format("%.1f KB", value / 1024)
-  end
+  if value < 1024 then return tostring(math.floor(value)) .. " B" end
+  if value < 1024 * 1024 then return string.format("%.1f KB", value / 1024) end
   return string.format("%.1f MB", value / (1024 * 1024))
 end
 
 function M.line_count(text)
-  if type(text) ~= "string" or text == "" then
-    return 0
-  end
+  if type(text) ~= "string" or text == "" then return 0 end
   local count = 1
-  for _ in text:gmatch("\n") do
-    count = count + 1
-  end
+  for _ in text:gmatch("\n") do count = count + 1 end
   return count
+end
+
+local function better(a, b)
+  local ap, bp = a.pinned == true, b.pinned == true
+  if ap ~= bp then return ap end
+  local ats, bts = a.ts or 0, b.ts or 0
+  if ats ~= bts then return ats > bts end
+  if a.title ~= b.title then return a.title < b.title end
+  return a.id < b.id
 end
 
 -- Pinned items first, then newest first, then by id. Returns a new list.
 function M.sort_pinned(items)
   local out = {}
-  for i, item in ipairs(items or {}) do
-    out[i] = item
-  end
-  table.sort(out, function(a, b)
-    local ap = a.pinned == true
-    local bp = b.pinned == true
-    if ap ~= bp then
-      return ap
-    end
-    local ats = a.ts or 0
-    local bts = b.ts or 0
-    if ats ~= bts then
-      return ats > bts
-    end
-    return a.id < b.id
-  end)
+  for i, item in ipairs(items or {}) do out[i] = item end
+  table.sort(out, better)
   return out
 end
 
@@ -303,66 +239,36 @@ function M.filter(items, query, score, limit)
   local max = limit or 100
   local text = trim(query or "")
   local out = {}
-
   if text == "" then
-    for i = 1, math.min(#(items or {}), max) do
-      out[i] = items[i]
-    end
+    for i = 1, math.min(#(items or {}), max) do out[i] = items[i] end
     return out
   end
 
   local best = {}
   local function consider(item, haystack)
-    if type(haystack) ~= "string" or haystack == "" then
-      return
-    end
+    if type(haystack) ~= "string" or haystack == "" then return end
     local value = score(text, haystack)
-    if value == nil then
-      return
-    end
+    if value == nil then return end
     local current = best[item.id]
-    if current == nil or value > current.score then
-      best[item.id] = { item = item, score = value }
-    end
+    if current == nil or value > current.score then best[item.id] = { item = item, score = value } end
   end
-
   for _, item in ipairs(items or {}) do
     consider(item, item.title)
     consider(item, item.subtitle)
     consider(item, item.search)
     consider(item, item.keywords)
-    if item.payload then
-      consider(item, item.payload.text)
-    end
+    if item.payload then consider(item, item.payload.text) end
   end
 
   local ranked = {}
-  for _, entry in pairs(best) do
-    ranked[#ranked + 1] = entry
-  end
+  for _, entry in pairs(best) do ranked[#ranked + 1] = entry end
   table.sort(ranked, function(a, b)
-    local ap = a.item.pinned == true
-    local bp = b.item.pinned == true
-    if ap ~= bp then
-      return ap
-    end
-    if a.score ~= b.score then
-      return a.score > b.score
-    end
-    local ats = a.item.ts or 0
-    local bts = b.item.ts or 0
-    if ats ~= bts then
-      return ats > bts
-    end
-    if a.item.title ~= b.item.title then
-      return a.item.title < b.item.title
-    end
-    return a.item.id < b.item.id
+    local ap, bp = a.item.pinned == true, b.item.pinned == true
+    if ap ~= bp then return ap end
+    if a.score ~= b.score then return a.score > b.score end
+    return better(a.item, b.item)
   end)
-
-  for i = 1, math.min(#ranked, max) do
-    out[i] = ranked[i].item
-  end
+  for i = 1, math.min(#ranked, max) do out[i] = ranked[i].item end
   return out
 end
 

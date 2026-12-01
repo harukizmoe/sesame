@@ -35,7 +35,7 @@
     "image_item": "Image item",
     "image_missing": "The cached image is gone.",
     "truncated": "Preview cut. Copying still uses the full text.",
-    "secret_hidden": "The password is not shown here",
+    "secret_hidden": "Password hidden by default",
     "secret_hint": "Hidden by default. It hides after 15 seconds, on switching entries, or on close. Screenshots and screen sharing can still capture it.",
     "copy": "Copy",
     "paste": "Paste",
@@ -69,8 +69,6 @@
     "create_error_write": "Could not write the temporary file.",
     "create_error_start": "Could not start gopass.",
     "create_error_save": "gopass insert failed.",
-    "hint_clip": "Enter copy · double-click paste · Ctrl+p pin · Ctrl+Enter type",
-    "hint_secret": "Enter copy · double-click paste · Ctrl+n new · Ctrl+d delete",
     "age": {
       "now": "just now",
       "minutes": "{count}m ago",

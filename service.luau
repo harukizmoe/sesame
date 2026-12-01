@@ -1,144 +1,106 @@
 --!nonstrict
 -- Clipboard history, owned by exactly one writer: this service.
---
--- Text lives in memory unless `persist_history` is on. Images are cached as
--- files in the plugin data directory and deleted when they leave the list or
--- the service stops, so an image never outlives the session.
---
--- The panel publishes `history_delete` requests and `secret_digest` /
--- `secret_clear_at` when it copies a password; it never edits the list.
+-- Text stays in memory unless `persist_history` is on. Images are cached files
+-- that are deleted when they leave the list or the service stops.
+-- The panel publishes delete, pin, and secret-digest requests; it never edits
+-- the list itself.
 
 local model = require("./lib/model.luau")
 
 local IMAGE_LIMIT = 20
 local IMAGE_PROBE_MS = 2000
+local IMAGE_MIMES = { "image/png", "image/jpeg", "image/webp" }
+local IMAGE_EXT = { ["image/png"] = "png", ["image/jpeg"] = "jpg", ["image/webp"] = "webp" }
 
-local history = {} -- newest first: { text, ts } or { image = {...}, ts }
-local lastText = nil
-local lastImageHash = nil
-local lastImageProbe = 0
-local imageProbeBusy = false
-local lastFocusId = nil
-local focusBusy = false
-local lastFocusPoll = 0
-local limit = 200
-local persist = false
-local dataPath = nil
-local imageDir = nil
+local history = {}
+local last_text, last_image_hash = nil, nil
+local last_image_probe, image_probe_busy = 0, false
+local last_focus_id, focus_busy, last_focus_poll = nil, false, 0
+local limit, persist, data_path, image_dir = 200, false, nil, nil
+
+local function run(argv, done)
+  local function finish(result)
+    if done then done(result, result ~= nil and result.exitCode == 0) end
+  end
+  if not noctalia.runAsync(argv, finish) then finish(nil) end
+end
 
 local function drop_entry(index)
   local entry = table.remove(history, index)
-  if entry ~= nil and entry.image ~= nil then
-    noctalia.removeFile(entry.image.path)
+  if entry ~= nil and entry.image ~= nil then noctalia.removeFile(entry.image.path) end
+end
+
+local function drop_last(predicate)
+  for i = #history, 1, -1 do
+    if predicate(history[i]) then
+      drop_entry(i)
+      return true
+    end
   end
+  return false
 end
 
 local function trim_to_limit()
-  while #history > limit do
-    local victim
-    for i = #history, 1, -1 do
-      if history[i].pinned ~= true then
-        victim = i
-        break
-      end
-    end
-    if victim == nil then
-      break
-    end
-    drop_entry(victim)
-  end
+  while #history > limit and drop_last(function(entry) return entry.pinned ~= true end) do end
   local images = 0
-  for i = 1, #history do
-    if history[i].image ~= nil then
-      images = images + 1
-    end
+  for _, entry in ipairs(history) do
+    if entry.image ~= nil then images = images + 1 end
   end
-  for i = #history, 1, -1 do
-    if images <= IMAGE_LIMIT then
-      break
-    end
-    if history[i].image ~= nil and history[i].pinned ~= true then
-      drop_entry(i)
-      images = images - 1
-    end
+  while images > IMAGE_LIMIT and drop_last(function(entry) return entry.image ~= nil and entry.pinned ~= true end) do
+    images = images - 1
   end
 end
 
 local function save()
-  if not persist or not dataPath then
-    return
-  end
-  local plain = {}
+  if not persist or not data_path then return end
+  local rows = {}
   for _, entry in ipairs(history) do
     if entry.text ~= nil then
-      local row = { text = entry.text, ts = entry.ts }
-      if entry.pinned == true then
-        row.pinned = true
-      end
-      plain[#plain + 1] = row
+      rows[#rows + 1] = { text = entry.text, ts = entry.ts, pinned = entry.pinned == true or nil }
     end
   end
-  local encoded = noctalia.json.encode(plain)
+  local encoded = noctalia.json.encode(rows)
   if not encoded then
     noctalia.log("sesame: could not encode history")
     return
   end
-  local ok, err = noctalia.writeFile(dataPath, encoded)
-  if not ok then
-    noctalia.log("sesame: could not save history: " .. tostring(err))
-  end
+  local ok, err = noctalia.writeFile(data_path, encoded)
+  if not ok then noctalia.log("sesame: could not save history: " .. tostring(err)) end
 end
 
 local function publish()
   local copy = {}
   for i, entry in ipairs(history) do
     if entry.image ~= nil then
+      local image = entry.image
       copy[i] = {
         ts = entry.ts,
-        image = {
-          hash = entry.image.hash,
-          path = entry.image.path,
-          size = entry.image.size,
-          ext = entry.image.ext,
-          width = entry.image.width,
-          height = entry.image.height,
-        },
+        image = { hash = image.hash, path = image.path, size = image.size, ext = image.ext, width = image.width, height = image.height },
       }
     else
       copy[i] = { text = entry.text, ts = entry.ts }
     end
-    if entry.pinned == true then
-      copy[i].pinned = true
-    end
+    if entry.pinned == true then copy[i].pinned = true end
   end
   noctalia.state.set("history", copy)
 end
 
 local function load_file()
-  history = {}
-  if not persist or not dataPath then
-    return
-  end
-  local raw = noctalia.readFile(dataPath)
-  if not raw then
-    return
-  end
+  if not persist or not data_path then return end
+  local raw = noctalia.readFile(data_path)
+  if not raw then return end
   local decoded = noctalia.json.decode(raw)
-  if type(decoded) ~= "table" then
-    return
+  if type(decoded) ~= "table" then return end
+  local seen = {}
+  for _, entry in ipairs(history) do
+    if entry.text ~= nil then seen[entry.text] = true end
   end
   for _, entry in ipairs(decoded) do
-    if type(entry) == "table"
-      and type(entry.text) == "string"
-      and entry.text ~= ""
-      and #entry.text <= model.MAX_TEXT_BYTES
-      and type(entry.ts) == "number"
-    then
-      history[#history + 1] = {
-        text = entry.text,
-        ts = entry.ts,
-        pinned = entry.pinned == true or nil,
-      }
+    if type(entry) == "table" and type(entry.text) == "string" and entry.text ~= ""
+      and #entry.text <= model.MAX_TEXT_BYTES and type(entry.ts) == "number"
+      and not seen[entry.text] then
+      history[#history + 1] = { text = entry.text, ts = entry.ts, pinned = entry.pinned == true or nil }
+      seen[entry.text] = true
     end
   end
   trim_to_limit()
@@ -146,37 +108,26 @@ end
 
 local function clean_image_dir()
   local dir = noctalia.pluginDataDir()
-  if not dir then
-    return
-  end
-  imageDir = dir .. "/images"
-  noctalia.mkdirAll(imageDir)
-  local files = noctalia.listDir(imageDir)
-  if files then
-    for _, name in ipairs(files) do
-      noctalia.removeFile(imageDir .. "/" .. name)
-    end
+  if not dir then return end
+  image_dir = dir .. "/images"
+  noctalia.mkdirAll(image_dir)
+  for _, name in ipairs(noctalia.listDir(image_dir) or {}) do
+    noctalia.removeFile(image_dir .. "/" .. name)
   end
 end
 
 local function apply_config()
-  limit = math.floor(tonumber(noctalia.getConfig("history_limit")) or 200)
-  if limit < 1 then
-    limit = 1
-  end
-  local wantPersist = noctalia.getConfig("persist_history") == true
+  limit = math.max(1, math.floor(tonumber(noctalia.getConfig("history_limit")) or 200))
+  local want_persist = noctalia.getConfig("persist_history") == true
   local dir = noctalia.pluginDataDir()
-  dataPath = dir and (dir .. "/history.json") or nil
-
-  if wantPersist and not persist then
+  data_path = dir and (dir .. "/history.json") or nil
+  if want_persist and not persist then
     persist = true
     load_file()
     save()
-  elseif persist and not wantPersist then
+  elseif persist and not want_persist then
     persist = false
-    if dataPath and noctalia.fileExists(dataPath) then
-      noctalia.removeFile(dataPath)
-    end
+    if data_path and noctalia.fileExists(data_path) then noctalia.removeFile(data_path) end
   end
   trim_to_limit()
   save()
@@ -184,36 +135,33 @@ end
 
 local function suppressed(text)
   local digest = noctalia.state.get("secret_digest")
-  if type(digest) ~= "number" then
-    return false
-  end
   -- Stays in force until the user copies a different password. If the clear
-  -- below ever fails, the secret still cannot fall into the history.
-  return model.hash(text) == digest
+  -- fails, the secret still cannot fall into the history.
+  return type(digest) == "number" and model.hash(text) == digest
+end
+
+local function index_of_text(text)
+  for i, entry in ipairs(history) do
+    if entry.text == text then return i end
+  end
+end
+
+local function index_of_image(hash)
+  for i, entry in ipairs(history) do
+    if entry.image ~= nil and entry.image.hash == hash then return i end
+  end
 end
 
 local function push(text, now)
-  if type(text) ~= "string" or text == "" or #text > model.MAX_TEXT_BYTES then
-    return
-  end
-  if text:match("^%s*$") then
-    return
-  end
-  if text == lastText then
-    return
-  end
-  lastText = text
-  lastImageHash = nil
-  if suppressed(text) then
-    return
-  end
+  if type(text) ~= "string" or text == "" or #text > model.MAX_TEXT_BYTES or text:match("^%s*$") then return end
+  if text == last_text then return end
+  last_text, last_image_hash = text, nil
+  if suppressed(text) then return end
+  local index = index_of_text(text)
   local pinned = false
-  for i, entry in ipairs(history) do
-    if entry.text == text then
-      pinned = entry.pinned == true
-      drop_entry(i)
-      break
-    end
+  if index ~= nil then
+    pinned = history[index].pinned == true
+    drop_entry(index)
   end
   table.insert(history, 1, { text = text, ts = now, pinned = pinned or nil })
   trim_to_limit()
@@ -222,18 +170,13 @@ local function push(text, now)
 end
 
 local function push_image(image, now)
-  if lastImageHash == image.hash then
-    return
-  end
-  lastImageHash = image.hash
-  lastText = nil
+  if last_image_hash == image.hash then return end
+  last_image_hash, last_text = image.hash, nil
+  local index = index_of_image(image.hash)
   local pinned = false
-  for i, entry in ipairs(history) do
-    if entry.image ~= nil and entry.image.hash == image.hash then
-      pinned = entry.pinned == true
-      drop_entry(i)
-      break
-    end
+  if index ~= nil then
+    pinned = history[index].pinned == true
+    drop_entry(index)
   end
   table.insert(history, 1, { image = image, ts = now, pinned = pinned or nil })
   trim_to_limit()
@@ -243,50 +186,32 @@ end
 
 local function image_type(types)
   local available = {}
-  for line in (types or ""):gmatch("[^\r\n]+") do
-    available[line:gsub("%s+", "")] = true
+  for line in (types or ""):gmatch("[^\r\n]+") do available[line:gsub("%s+", "")] = true end
+  for _, mime in ipairs(IMAGE_MIMES) do
+    if available[mime] then return mime end
   end
-  for _, mime in ipairs({ "image/png", "image/jpeg", "image/webp" }) do
-    if available[mime] then
-      return mime
-    end
-  end
-  return nil
-end
-
-local function ext_for(mime)
-  if mime == "image/png" then
-    return "png"
-  elseif mime == "image/jpeg" then
-    return "jpg"
-  elseif mime == "image/webp" then
-    return "webp"
-  end
-  return nil
 end
 
 local function probe_image(now)
-  if imageDir == nil or imageProbeBusy or now - lastImageProbe < IMAGE_PROBE_MS then
-    return
-  end
-  imageProbeBusy = true
-  lastImageProbe = now
-  local accepted = noctalia.runAsync({ "wl-paste", "--list-types" }, function(types)
-    if types == nil or types.exitCode ~= 0 then
-      imageProbeBusy = false
+  if image_dir == nil or image_probe_busy or now - last_image_probe < IMAGE_PROBE_MS then return end
+  image_probe_busy = true
+  last_image_probe = now
+  run({ "wl-paste", "--list-types" }, function(types, ok)
+    if not ok then
+      image_probe_busy = false
       return
     end
     local mime = image_type(types.stdout)
-    local ext = mime and ext_for(mime)
+    local ext = mime and IMAGE_EXT[mime]
     if ext == nil then
-      imageProbeBusy = false
+      image_probe_busy = false
       return
     end
-    local incoming = imageDir .. "/incoming-" .. tostring(now) .. "." .. ext
+    local incoming = image_dir .. "/incoming-" .. tostring(now) .. "." .. ext
     local script = 'wl-paste --type "$2" > "$1" && sha256sum "$1" && file --brief "$1"'
-    local started = noctalia.runAsync({ "sh", "-c", script, "sh", incoming, mime }, function(result)
-      imageProbeBusy = false
-      if result == nil or result.exitCode ~= 0 then
+    run({ "sh", "-c", script, "sh", incoming, mime }, function(result, copied)
+      image_probe_busy = false
+      if not copied then
         noctalia.removeFile(incoming)
         return
       end
@@ -295,7 +220,7 @@ local function probe_image(now)
         noctalia.removeFile(incoming)
         return
       end
-      local final = imageDir .. "/" .. hash .. "." .. ext
+      local final = image_dir .. "/" .. hash .. "." .. ext
       if noctalia.fileExists(final) then
         noctalia.removeFile(incoming)
       elseif not noctalia.renameFile(incoming, final) then
@@ -313,73 +238,56 @@ local function probe_image(now)
         height = tonumber(height) or 0,
       }, now)
     end)
-    if not started then
-      imageProbeBusy = false
-    end
   end)
-  if not accepted then
-    imageProbeBusy = false
-  end
 end
 
 -- Copying a password schedules this. If the clipboard still holds it, empty
 -- the clipboard rather than leave the secret behind.
 local function clear_secret(now)
-  local clearAt = noctalia.state.get("secret_clear_at")
-  if type(clearAt) ~= "number" or clearAt == 0 or now < clearAt then
-    return
-  end
+  local clear_at = noctalia.state.get("secret_clear_at")
+  if type(clear_at) ~= "number" or clear_at == 0 or now < clear_at then return end
   local digest = noctalia.state.get("secret_digest")
   local current = noctalia.clipboardText()
   if digest ~= nil and current ~= nil and model.hash(current) == digest then
     noctalia.copyToClipboard("", "text/plain")
-    -- The host API accepts an empty string and reports success, but the
-    -- selection can keep the old text. wl-copy with an empty argument clears.
-    noctalia.runAsync({ "wl-copy", "" }, function(result)
-      if result == nil or result.exitCode ~= 0 then
-        noctalia.notifyError(noctalia.tr("notify.clear_failed"), noctalia.tr("notify.clear_failed_body"))
-      end
+    -- The host accepts an empty string but the selection can keep the old
+    -- text; wl-copy with an empty argument clears it.
+    run({ "wl-copy", "" }, function(_, ok)
+      if not ok then noctalia.notifyError(noctalia.tr("notify.clear_failed"), noctalia.tr("notify.clear_failed_body")) end
     end)
-    lastText = nil
+    last_text = nil
   end
   noctalia.state.set("secret_clear_at", 0)
 end
 
-noctalia.state.watch("history_delete", function(request)
-  if type(request) ~= "table" then
-    return
-  end
+local function request_matches(entry, request)
+  return (request.text ~= nil and entry.text == request.text)
+    or (request.image_hash ~= nil and entry.image ~= nil and entry.image.hash == request.image_hash)
+end
+
+local function request_index(request)
   for i, entry in ipairs(history) do
-    local same_text = request.text ~= nil and entry.text == request.text
-    local same_image = request.image_hash ~= nil
-      and entry.image ~= nil
-      and entry.image.hash == request.image_hash
-    if same_text or same_image then
-      drop_entry(i)
-      break
-    end
+    if request_matches(entry, request) then return i end
   end
+end
+
+noctalia.state.watch("history_delete", function(request)
+  if type(request) ~= "table" then return end
+  local index = request_index(request)
+  if index ~= nil then drop_entry(index) end
   noctalia.state.set("history_delete", nil)
   publish()
   save()
 end)
 
 noctalia.state.watch("history_pin", function(request)
-  if type(request) ~= "table" then
-    return
-  end
-  for _, entry in ipairs(history) do
-    local same_text = request.text ~= nil and entry.text == request.text
-    local same_image = request.image_hash ~= nil
-      and entry.image ~= nil
-      and entry.image.hash == request.image_hash
-    if same_text or same_image then
-      if entry.pinned == true then
-        entry.pinned = nil
-      else
-        entry.pinned = true
-      end
-      break
+  if type(request) ~= "table" then return end
+  local index = request_index(request)
+  if index ~= nil then
+    if history[index].pinned == true then
+      history[index].pinned = nil
+    else
+      history[index].pinned = true
     end
   end
   noctalia.state.set("history_pin", nil)
@@ -395,9 +303,7 @@ end
 function onExit(_signal, reason)
   if reason ~= "reload" then
     for _, entry in ipairs(history) do
-      if entry.image ~= nil then
-        noctalia.removeFile(entry.image.path)
-      end
+      if entry.image ~= nil then noctalia.removeFile(entry.image.path) end
     end
     history = {}
   end
@@ -408,25 +314,21 @@ apply_config()
 noctalia.setUpdateInterval(1000)
 
 local seed = noctalia.clipboardText()
-if seed then
-  push(seed, noctalia.nowMs())
-end
+if seed then push(seed, noctalia.nowMs()) end
 publish()
 
 function update()
   local now = noctalia.nowMs()
   clear_secret(now)
-  if not focusBusy and now - lastFocusPoll >= 1000 then
-    focusBusy = true
-    lastFocusPoll = now
-    noctalia.runAsync({ "niri", "msg", "--json", "focused-window" }, function(result)
-      focusBusy = false
-      if result == nil or result.exitCode ~= 0 then
-        return
-      end
+  if not focus_busy and now - last_focus_poll >= 1000 then
+    focus_busy = true
+    last_focus_poll = now
+    run({ "niri", "msg", "--json", "focused-window" }, function(result, ok)
+      focus_busy = false
+      if not ok then return end
       local id = (result.stdout or ""):match('"id"%s*:%s*(%d+)')
-      if id ~= nil and id ~= lastFocusId then
-        lastFocusId = id
+      if id ~= nil and id ~= last_focus_id then
+        last_focus_id = id
         noctalia.state.set("focus_window", tonumber(id))
       end
     end)

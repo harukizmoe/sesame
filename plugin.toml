@@ -3,10 +3,10 @@
 # Open with:
 #   noctalia msg panel-toggle harukiz/sesame:pick
 #
-# The panel never keeps a secret: gopass entries are listed by name, and a value
-# is fetched only when the user activates one. Copied values are excluded from
-# the clipboard history by digest, and the clipboard is cleared after
-# `copy_clear_seconds` if it still holds that value.
+# The selected entry's fields are read with `gopass show -n`; the password is
+# revealed only on request. Copied values are excluded from the clipboard
+# history by digest, and the clipboard is cleared after `copy_clear_seconds`
+# if it still holds that value.
 
 id = "harukiz/sesame"
 name = "Sesame"
