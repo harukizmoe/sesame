@@ -130,10 +130,15 @@ end
 function M.append_field(raw, key, value)
   local text = (type(raw) == "string" and raw or ""):gsub("\r\n", "\n")
   local line = key .. ": " .. yaml_scalar(value)
-  local has_body = text:match("\n%-%-%-\n") ~= nil or text:match("^%-%-%-\n") ~= nil
-  text = text:gsub("\n+$", "")
-  if has_body then return text .. "\n" .. line .. "\n" end
-  return text .. "\n---\n" .. line .. "\n"
+  if text == "" then return "---\n" .. line .. "\n" end
+  if text == "---" or text:match("^%-%-%-\n") or text:match("\n%-%-%-\n") or text:match("\n%-%-%-$") then
+    return text .. (text:sub(-1) == "\n" and "" or "\n") .. line .. "\n"
+  end
+  local newline = text:find("\n", 1, true)
+  if newline == nil then return text .. "\n---\n" .. line .. "\n" end
+  local rest = text:sub(newline + 1)
+  local tail = (rest == "" or rest:sub(-1) == "\n") and "" or "\n"
+  return text:sub(1, newline) .. "---\n" .. rest .. tail .. line .. "\n"
 end
 
 local function split_lines(text)
