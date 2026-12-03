@@ -8,7 +8,7 @@ local IMAGE_MIMES = { "image/png", "image/jpeg", "image/webp" }
 local IMAGE_EXT = { ["image/png"] = "png", ["image/jpeg"] = "jpg", ["image/webp"] = "webp" }
 
 local KEY_NAME = "personal/sesame-history-key"
-local ENC_CMD = 'printf "%s\n" "$1" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass stdin -in "$2" -out "$4"; rc=$?; rm -f "$2"; if [ $rc -ne 0 ]; then rm -f "$4"; exit $rc; fi; base64 -w0 "$4" > "$5"; rc=$?; rm -f "$4"; if [ $rc -ne 0 ]; then rm -f "$5"; exit $rc; fi; chmod 600 "$5"; mv -f "$5" "$3"'
+local ENC_CMD = 'printf "%s\n" "$1" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass stdin -in "$2" -out "$4"; rc=$?; rm -f "$2"; if [ $rc -ne 0 ]; then rm -f "$4"; exit $rc; fi; base64 -w0 "$4" > "$5"; rc=$?; rm -f "$4"; if [ $rc -ne 0 ]; then rm -f "$5"; exit $rc; fi; chmod 600 "$5" || { rm -f "$5"; exit 1; }; mv -f "$5" "$3" || { rm -f "$5"; exit 1; }'
 local DEC_CMD = 'base64 -d "$2" > "$3" && printf "%s\n" "$1" | openssl enc -d -aes-256-cbc -pbkdf2 -pass stdin -in "$3"; rc=$?; rm -f "$3"; exit $rc'
 
 local history = {}
@@ -20,6 +20,7 @@ local data_dir, plain_path, enc_path, tmp_path, dec_path, enc_bin_path, enc_tmp_
 local history_key = nil
 local load_state = "idle"
 local save_busy, save_dirty = false, false
+local persist_epoch = 0
 
 local function run(argv, done)
   local function finish(result)
@@ -75,10 +76,21 @@ local function save(done)
   local ok, err = noctalia.writeFile(tmp_path, encoded)
   if not ok then return stop("could not save history: " .. tostring(err)) end
   save_busy = true
+  local epoch = persist_epoch
   run({ "sh", "-c", ENC_CMD, "sh", history_key, tmp_path, enc_path, enc_bin_path, enc_tmp_path }, function(_, encrypted)
     save_busy = false
-    if not encrypted then noctalia.log("sesame: could not encrypt history") end
-    if done then done(encrypted) end
+    local good = encrypted
+    if good and (not persist or load_state ~= "ready" or epoch ~= persist_epoch) then
+      if enc_path then noctalia.removeFile(enc_path) end
+      good = false
+    end
+    if not good then
+      if not encrypted then noctalia.log("sesame: could not encrypt history") end
+      for _, path in ipairs({ tmp_path, enc_bin_path, enc_tmp_path }) do
+        if path then noctalia.removeFile(path) end
+      end
+    end
+    if done then done(good) end
     if save_dirty then
       save_dirty = false
       save()
@@ -221,6 +233,7 @@ local function apply_config()
   enc_tmp_path = path("history.enc.tmp")
   if want_persist and not persist then
     persist = true
+    persist_epoch = persist_epoch + 1
     if dir then
       start_persist()
     else
@@ -228,6 +241,7 @@ local function apply_config()
     end
   elseif persist and not want_persist then
     persist = false
+    persist_epoch = persist_epoch + 1
     for _, path in ipairs({ enc_path, plain_path }) do
       if path and noctalia.fileExists(path) then noctalia.removeFile(path) end
     end
