@@ -201,6 +201,13 @@ eq("append bare has newkey", model.field_by_key(bare_added.fields, "newkey"), "v
 eq("set field on plain inserts separator", model.set_field("hunter2\nusername: alice\nrecovery: ABC-123", "missing", "newkey", "v"), "hunter2\n---\nusername: alice\nrecovery: ABC-123\nnewkey: v\n")
 eq("delete field keeps trailing blank", model.delete_field("hunter2\n---\nusername: alice\nnote: x\n\n", "note"), "hunter2\n---\nusername: alice\n\n")
 eq("set field keeps trailing blank", model.set_field("hunter2\n---\nusername: alice\n\n", "username", "username", "bob"), "hunter2\n---\nusername: bob\n\n")
+eq("delete duplicate key removes all", model.delete_field("pw\n---\nusername: alice\nrecovery: 1\nusername: bob\n", "username"), "pw\n---\nrecovery: 1\n")
+eq("delete duplicate key case insensitive", model.delete_field("pw\n---\nA: 1\na: 2\n", "A"), "pw\n---\n")
+eq("delete duplicate keeps trailing blank", model.delete_field("pw\n---\nusername: a\nusername: b\n\n", "username"), "pw\n---\n\n")
+eq("field exists case insensitive", model.field_exists({ { key = "username", value = "alice" } }, "USERNAME"), true)
+eq("field exists ignores target", model.field_exists({ { key = "username", value = "alice" } }, "username", "username"), false)
+eq("field exists other key", model.field_exists({ { key = "username", value = "alice" } }, "email"), false)
+eq("field exists empty", model.field_exists(nil, "username"), false)
 
 local dup = model.parse_entry("pw\n---\nA: 1\na: 2\n")
 eq("duplicate key count", #dup.fields, 1)
