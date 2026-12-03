@@ -111,6 +111,17 @@ function M.field_by_key(fields, key)
   end
 end
 
+function M.field_exists(fields, key, ignore)
+  if type(key) ~= "string" then return false end
+  local wanted = key:lower()
+  local skip = type(ignore) == "string" and ignore:lower() or nil
+  for _, field in ipairs(fields or {}) do
+    local name = type(field.key) == "string" and field.key:lower() or nil
+    if name == wanted and (skip == nil or name ~= skip) then return true end
+  end
+  return false
+end
+
 local function yaml_lines(fields)
   local lines = {}
   for _, field in ipairs(fields or {}) do
@@ -191,9 +202,16 @@ function M.delete_field(raw, key)
   local head, body = body_of(text)
   if head == nil then return text end
   local lines = split_lines(body)
-  local at = find_last_field(lines, key)
-  if at == nil then return text end
-  table.remove(lines, at)
+  local wanted = key:lower()
+  local removed = false
+  for i = #lines, 1, -1 do
+    local found = lines[i]:match("^%s*([%w_%.%-]+)%s*:%s*")
+    if found ~= nil and found:lower() == wanted then
+      table.remove(lines, i)
+      removed = true
+    end
+  end
+  if not removed then return text end
   return head .. join_body(lines, body)
 end
 

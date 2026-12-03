@@ -456,13 +456,10 @@ local function save_field(item)
   if key == "" or key:match("^[%w_%.%-]+$") == nil then field_error("panel.field.error_key") return end
   if field.value == "" then field_error("panel.field.error_value") return end
   local mode, target, value = field.mode, field.target, field.value
-  if mode == "edit" then
-    for _, existing in ipairs(item.entry and item.entry.fields or {}) do
-      if existing.key:lower() == key:lower() and existing.key:lower() ~= (target or ""):lower() then
-        field_error("panel.field.error_duplicate")
-        return
-      end
-    end
+  local ignore = mode == "edit" and target or nil
+  if model.field_exists(item.entry and item.entry.fields or {}, key, ignore) then
+    field_error("panel.field.error_duplicate")
+    return
   end
   local name = item.payload.name
   field.busy = true
