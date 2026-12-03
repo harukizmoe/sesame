@@ -8,7 +8,7 @@ local IMAGE_MIMES = { "image/png", "image/jpeg", "image/webp" }
 local IMAGE_EXT = { ["image/png"] = "png", ["image/jpeg"] = "jpg", ["image/webp"] = "webp" }
 
 local KEY_NAME = "personal/sesame-history-key"
-local ENC_CMD = 'printf "%s\n" "$1" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass stdin -in "$2" | base64 -w0 > "$3"; rc=$?; rm -f "$2"; [ $rc -eq 0 ] && chmod 600 "$3"; exit $rc'
+local ENC_CMD = 'printf "%s\n" "$1" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass stdin -in "$2" -out "$4"; rc=$?; rm -f "$2"; if [ $rc -ne 0 ]; then rm -f "$4"; exit $rc; fi; base64 -w0 "$4" > "$5"; rc=$?; rm -f "$4"; if [ $rc -ne 0 ]; then rm -f "$5"; exit $rc; fi; chmod 600 "$5"; mv -f "$5" "$3"'
 local DEC_CMD = 'base64 -d "$2" > "$3" && printf "%s\n" "$1" | openssl enc -d -aes-256-cbc -pbkdf2 -pass stdin -in "$3"; rc=$?; rm -f "$3"; exit $rc'
 
 local history = {}
@@ -16,7 +16,7 @@ local last_text, last_image_hash = nil, nil
 local last_image_probe, image_probe_busy = 0, false
 local last_focus_id, focus_busy, last_focus_poll = nil, false, 0
 local limit, persist = 200, false
-local data_dir, plain_path, enc_path, tmp_path, dec_path, image_dir
+local data_dir, plain_path, enc_path, tmp_path, dec_path, enc_bin_path, enc_tmp_path, image_dir
 local history_key = nil
 local load_state = "idle"
 local save_busy, save_dirty = false, false
@@ -75,7 +75,7 @@ local function save(done)
   local ok, err = noctalia.writeFile(tmp_path, encoded)
   if not ok then return stop("could not save history: " .. tostring(err)) end
   save_busy = true
-  run({ "sh", "-c", ENC_CMD, "sh", history_key, tmp_path, enc_path }, function(_, encrypted)
+  run({ "sh", "-c", ENC_CMD, "sh", history_key, tmp_path, enc_path, enc_bin_path, enc_tmp_path }, function(_, encrypted)
     save_busy = false
     if not encrypted then noctalia.log("sesame: could not encrypt history") end
     if done then done(encrypted) end
@@ -169,6 +169,8 @@ local function start_persist()
   load_state = "loading"
   if tmp_path then noctalia.removeFile(tmp_path) end
   if dec_path then noctalia.removeFile(dec_path) end
+  if enc_bin_path then noctalia.removeFile(enc_bin_path) end
+  if enc_tmp_path then noctalia.removeFile(enc_tmp_path) end
   load_key(function(key)
     if key == nil then
       block("could not read or create " .. KEY_NAME .. "; history stays in memory")
@@ -215,6 +217,8 @@ local function apply_config()
   enc_path = path("history.enc")
   tmp_path = path("history.tmp")
   dec_path = path("history.dec")
+  enc_bin_path = path("history.enc.bin")
+  enc_tmp_path = path("history.enc.tmp")
   if want_persist and not persist then
     persist = true
     if dir then
