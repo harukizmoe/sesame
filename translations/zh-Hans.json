@@ -147,6 +147,7 @@
     "delete_failed_body": "{name}：{error}",
     "copy_failed": "写入剪贴板失败",
     "image_copy_failed": "复制图片失败",
+    "sensitive_unavailable": "敏感复制需要 wl-clipboard 2.3.0 或更新版本。复制仍可用，但剪贴板历史可能记录该值。",
     "type_failed": "无法写入用于输入法的临时文件",
     "clear_failed": "无法清空剪贴板",
     "clear_failed_body": "刚复制的密码可能还留在剪贴板里。"

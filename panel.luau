@@ -134,38 +134,71 @@ local function copy_fallback(value, mime)
   return false
 end
 
-local function copy_secret(value, mime)
+local function copy_secret(value, mime, done)
+  local finished = false
+  local function finish(ok)
+    if finished then return ok end
+    finished = true
+    if done then done(ok) end
+    return ok
+  end
   write_secret_digest(value)
-  if sensitive_ok == false or data_dir == nil then return copy_fallback(value, mime) end
+  if sensitive_ok == false or data_dir == nil then return finish(copy_fallback(value, mime)) end
   copy_seq = copy_seq + 1
   local temp = data_dir .. "/copy-" .. tostring(noctalia.nowMs()) .. "-" .. tostring(copy_seq) .. ".txt"
-  if not noctalia.writeFile(temp, value) then return copy_fallback(value, mime) end
+  if not noctalia.writeFile(temp, value) then return finish(copy_fallback(value, mime)) end
   local started = noctalia.runAsync({ "sh", "-c", SENSITIVE_COPY, "sh", temp, mime }, function(result)
     noctalia.removeFile(temp)
     if result ~= nil and result.exitCode == 0 then
       sensitive_ok = true
-      return
+      return finish(true)
     end
     sensitive_ok = false
-    copy_fallback(value, mime)
+    return finish(copy_fallback(value, mime))
   end)
   if not started then
+    if finished then return true end
     noctalia.removeFile(temp)
     sensitive_ok = false
-    return copy_fallback(value, mime)
+    return finish(copy_fallback(value, mime))
   end
   return true
 end
 
-local function copy(value, mime, sensitive)
-  if sensitive and mime == "text/plain" then return copy_secret(value, mime) end
+local function copy(value, mime, sensitive, done)
+  if sensitive and mime == "text/plain" then return copy_secret(value, mime, done) end
   if sensitive then write_secret_digest(value) end
-  return copy_fallback(value, mime)
+  local ok = copy_fallback(value, mime)
+  if done then done(ok) end
+  return ok
 end
 
+local function warn_sensitive()
+  if noctalia.state.get("sensitive_warned") then return end
+  noctalia.state.set("sensitive_warned", true)
+  noctalia.notify(tr("panel.title"), tr("notify.sensitive_unavailable"))
+end
+
+local function probe_sensitive()
+  if sensitive_ok ~= nil then return end
+  if not noctalia.commandExists("wl-copy") then
+    sensitive_ok = false
+    warn_sensitive()
+    return
+  end
+  run({ "wl-copy", "--help" }, function(result)
+    local text = result ~= nil and ((result.stdout or "") .. (result.stderr or "")) or ""
+    sensitive_ok = text:find("--sensitive", 1, true) ~= nil
+    if not sensitive_ok then warn_sensitive() end
+  end)
+end
+
+probe_sensitive()
+
 local function copy_text(text, sensitive, paste, focus)
-  if not copy(text, "text/plain", sensitive) then return end
-  close_and_paste(paste, focus)
+  copy(text, "text/plain", sensitive, function(ok)
+    if ok then close_and_paste(paste, focus) end
+  end)
 end
 
 local function copy_image(item, paste, focus)
@@ -264,8 +297,9 @@ end
 
 local function copy_field(value, sensitive, label)
   if type(value) ~= "string" or value == "" then return end
-  if not copy(value, "text/plain", sensitive) then return end
-  noctalia.notify(tr("panel.title"), tr("panel.field.copy_done", { field = label }))
+  copy(value, "text/plain", sensitive, function(ok)
+    if ok then noctalia.notify(tr("panel.title"), tr("panel.field.copy_done", { field = label })) end
+  end)
 end
 
 local function reset_field()
