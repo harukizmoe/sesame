@@ -132,17 +132,6 @@ function M.field_by_key(fields, key)
   end
 end
 
-function M.field_exists(fields, key, ignore)
-  if type(key) ~= "string" then return false end
-  local wanted = key:lower()
-  local skip = type(ignore) == "string" and ignore:lower() or nil
-  for _, field in ipairs(fields or {}) do
-    local name = type(field.key) == "string" and field.key:lower() or nil
-    if name == wanted and (skip == nil or name ~= skip) then return true end
-  end
-  return false
-end
-
 local function yaml_lines(fields)
   local lines = {}
   for _, field in ipairs(fields or {}) do
@@ -186,9 +175,27 @@ local function join_body(lines, body)
 end
 
 local function field_line(line)
-  local key = line:match("^%s*([%w_%.%-]+)%s*:%s*")
-  if key == nil then return nil end
-  return key, line:match("^(%s*)") or ""
+  if line:match("^%s*#") then return nil end
+  local indent, raw_key = line:match("^(%s*)([^:%s][^:]*):")
+  if raw_key == nil then return nil end
+  local key = trim(raw_key)
+  if key == "" then return nil end
+  return key, indent
+end
+
+function M.field_in_entry(raw, key, ignore)
+  if type(key) ~= "string" then return false end
+  local split = M.split_entry(raw)
+  local wanted = key:lower()
+  local skip = type(ignore) == "string" and ignore:lower() or nil
+  for line in split.body:gmatch("[^\n]+") do
+    local found = field_line(line)
+    if found ~= nil then
+      local name = found:lower()
+      if name == wanted and (skip == nil or name ~= skip) then return true end
+    end
+  end
+  return false
 end
 
 local function find_last_field(lines, key)

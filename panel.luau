@@ -45,6 +45,11 @@ local render, refresh, request_delete
 
 local function tr(key, subst) return noctalia.tr(key, subst) end
 local function trim(value) return noctalia.string.trim(value or "") end
+
+local function valid_field_key(key)
+  return key ~= "" and key:sub(1, 1) ~= "#" and key:find(":", 1, true) == nil
+    and key:match("^%-+$") == nil and key:find("%c") == nil
+end
 local function err_text(result)
   if result == nil or type(result.stderr) ~= "string" then return "" end
   return trim(result.stderr):sub(1, 200)
@@ -356,7 +361,9 @@ end
 local function write_entry(name, prefix, mutate, done)
   run({ "gopass", "show", "-n", name }, function(result, ok)
     if not ok then done(false, "read") return end
-    write_secret(prefix, name, mutate(result.stdout), done)
+    local content = mutate(result.stdout)
+    if content == nil then done(false, "duplicate") return end
+    write_secret(prefix, name, content, done)
   end)
 end
 
@@ -367,7 +374,7 @@ end
 
 local function save_created()
   if create.busy then return end
-  local name = trim(create.path)
+  local name = trim(create.path):gsub("/+$", "")
   local bad_name = name == "" or name:sub(1, 1) == "/"
   for segment in name:gmatch("[^/]+") do
     if segment == ".." then bad_name = true end
@@ -377,10 +384,11 @@ local function save_created()
   if loading or load_failed then create_error("panel.create_error_loading") return end
   local fields = {}
   local seen = {}
+  if create.kind == "key" then seen["kind"] = true end
   for _, row in ipairs(create.fields) do
     local key = trim(row.key)
     if row.value ~= "" then
-      if key == "" or key:match("^[%w_%.%-]+$") == nil then
+      if not valid_field_key(key) then
         create_error("panel.field.error_key")
         return
       end
@@ -453,19 +461,15 @@ end
 local function save_field(item)
   if field.busy or item == nil or item.kind ~= "secret" then return end
   local key = trim(field.name)
-  if key == "" or key:match("^[%w_%.%-]+$") == nil then field_error("panel.field.error_key") return end
+  if not valid_field_key(key) then field_error("panel.field.error_key") return end
   if field.value == "" then field_error("panel.field.error_value") return end
   local mode, target, value = field.mode, field.target, field.value
-  local ignore = mode == "edit" and target or nil
-  if model.field_exists(item.entry and item.entry.fields or {}, key, ignore) then
-    field_error("panel.field.error_duplicate")
-    return
-  end
   local name = item.payload.name
   field.busy = true
   field.error = ""
   render()
   write_entry(name, "add-field", function(raw)
+    if model.field_in_entry(raw, key, mode == "edit" and target or nil) then return nil end
     if mode == "edit" then return model.set_field(raw, target, key, value) end
     return model.append_field(raw, key, value)
   end, function(inserted, reason)
@@ -475,6 +479,10 @@ local function save_field(item)
       reset_field()
       noctalia.notify(tr("panel.title"), tr(mode == "edit" and "panel.field.updated" or "panel.field.added", { key = key }))
       load_entry(item, true)
+      return
+    end
+    if reason == "duplicate" then
+      field_error("panel.field.error_duplicate")
       return
     end
     field.error = reason == "read" and tr("panel.field.error_read") or save_error(reason, "panel.field.error_save")
