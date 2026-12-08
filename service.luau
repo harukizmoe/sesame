@@ -8,7 +8,7 @@ local IMAGE_MIMES = { "image/png", "image/jpeg", "image/webp" }
 local IMAGE_EXT = { ["image/png"] = "png", ["image/jpeg"] = "jpg", ["image/webp"] = "webp" }
 
 local KEY_NAME = "personal/sesame-history-key"
-local ENC_CMD = 'printf "%s\n" "$1" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass stdin -in "$2" -out "$4"; rc=$?; rm -f "$2"; if [ $rc -ne 0 ]; then rm -f "$4"; exit $rc; fi; base64 -w0 "$4" > "$5"; rc=$?; rm -f "$4"; if [ $rc -ne 0 ]; then rm -f "$5"; exit $rc; fi; chmod 600 "$5" || { rm -f "$5"; exit 1; }; mv -f "$5" "$3" || { rm -f "$5"; exit 1; }'
+local ENC_CMD = 'printf "%s\n" "$1" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass stdin -in "$2" -out "$3"; rc=$?; rm -f "$2"; if [ $rc -ne 0 ]; then rm -f "$3"; exit $rc; fi; base64 -w0 "$3" > "$4"; rc=$?; rm -f "$3"; if [ $rc -ne 0 ]; then rm -f "$4"; exit $rc; fi; chmod 600 "$4" || { rm -f "$4"; exit 1; }'
 local DEC_CMD = 'base64 -d "$2" > "$3" && printf "%s\n" "$1" | openssl enc -d -aes-256-cbc -pbkdf2 -pass stdin -in "$3"; rc=$?; rm -f "$3"; exit $rc'
 
 local history = {}
@@ -77,12 +77,12 @@ local function save(done)
   if not ok then return stop("could not save history: " .. tostring(err)) end
   save_busy = true
   local epoch = persist_epoch
-  run({ "sh", "-c", ENC_CMD, "sh", history_key, tmp_path, enc_path, enc_bin_path, enc_tmp_path }, function(_, encrypted)
+  run({ "sh", "-c", ENC_CMD, "sh", history_key, tmp_path, enc_bin_path, enc_tmp_path }, function(_, encrypted)
     save_busy = false
-    local good = encrypted
-    if good and (not persist or load_state ~= "ready" or epoch ~= persist_epoch) then
-      if enc_path then noctalia.removeFile(enc_path) end
-      good = false
+    local good = encrypted and persist and load_state == "ready" and epoch == persist_epoch
+    if good then
+      good = enc_path ~= nil and noctalia.renameFile(enc_tmp_path, enc_path)
+      if not good then noctalia.log("sesame: could not move encrypted history") end
     end
     if not good then
       if not encrypted then noctalia.log("sesame: could not encrypt history") end
@@ -132,6 +132,18 @@ local function merge_rows(decoded)
   trim_to_limit()
 end
 
+local function valid_rows(rows)
+  if type(rows) ~= "table" then return false end
+  if next(rows) ~= nil and rows[1] == nil then return false end
+  for _, entry in ipairs(rows) do
+    if type(entry) ~= "table" or type(entry.text) ~= "string" or entry.text == ""
+      or #entry.text > model.MAX_TEXT_BYTES or type(entry.ts) ~= "number" then
+      return false
+    end
+  end
+  return true
+end
+
 local function block(reason)
   load_state = "blocked"
   noctalia.log("sesame: " .. reason)
@@ -169,7 +181,14 @@ end
 
 local function migrate()
   local raw = plain_path and noctalia.readFile(plain_path)
-  merge_rows(raw and noctalia.json.decode(raw) or nil)
+  if raw ~= nil then
+    local rows = noctalia.json.decode(raw)
+    if not valid_rows(rows) then
+      block("history.json did not decode; leaving it untouched")
+      return
+    end
+    merge_rows(rows)
+  end
   load_state = "ready"
   publish()
   save(function(encrypted)
@@ -179,11 +198,13 @@ end
 
 local function start_persist()
   load_state = "loading"
+  local epoch = persist_epoch
   if tmp_path then noctalia.removeFile(tmp_path) end
   if dec_path then noctalia.removeFile(dec_path) end
   if enc_bin_path then noctalia.removeFile(enc_bin_path) end
   if enc_tmp_path then noctalia.removeFile(enc_tmp_path) end
   load_key(function(key)
+    if not persist or epoch ~= persist_epoch then return end
     if key == nil then
       block("could not read or create " .. KEY_NAME .. "; history stays in memory")
       return
@@ -193,12 +214,13 @@ local function start_persist()
       return
     end
     run({ "sh", "-c", DEC_CMD, "sh", key, enc_path, dec_path }, function(result, decrypted)
+      if not persist or epoch ~= persist_epoch then return end
       if not decrypted then
         block("could not decrypt history.enc; leaving it untouched")
         return
       end
       local decoded = noctalia.json.decode(result.stdout or "")
-      if type(decoded) ~= "table" then
+      if not valid_rows(decoded) then
         block("history.enc did not decode; leaving it untouched")
         return
       end
@@ -239,10 +261,12 @@ local function apply_config()
     else
       noctalia.log("sesame: no plugin data directory; history stays in memory")
     end
-  elseif persist and not want_persist then
-    persist = false
-    persist_epoch = persist_epoch + 1
-    for _, path in ipairs({ enc_path, plain_path }) do
+  elseif not want_persist then
+    if persist then
+      persist = false
+      persist_epoch = persist_epoch + 1
+    end
+    for _, path in ipairs({ enc_path, plain_path, tmp_path, dec_path, enc_bin_path, enc_tmp_path }) do
       if path and noctalia.fileExists(path) then noctalia.removeFile(path) end
     end
     load_state = "idle"
@@ -391,6 +415,11 @@ function onExit(_signal, reason)
       if entry.image ~= nil then noctalia.removeFile(entry.image.path) end
     end
     history = {}
+  end
+  if not persist then
+    for _, path in ipairs({ enc_path, plain_path, tmp_path, dec_path, enc_bin_path, enc_tmp_path }) do
+      if path then noctalia.removeFile(path) end
+    end
   end
 end
 
