@@ -20,7 +20,8 @@ local data_dir = noctalia.pluginDataDir()
 if data_dir then
   for _, name in ipairs(noctalia.listDir(data_dir) or {}) do
     if name == "type.txt" or name == "new-secret.txt"
-      or name:match("^new%-secret%-") or name:match("^add%-field%-") or name:match("^password%-") then
+      or name:match("^new%-secret%-") or name:match("^add%-field%-") or name:match("^password%-")
+      or name:match("^copy%-") then
       noctalia.removeFile(data_dir .. "/" .. name)
     end
   end
@@ -124,13 +125,42 @@ local function close_and_paste(paste, focus)
   if paste then paste_after_close(focus) end
 end
 
-local function copy(value, mime, sensitive)
-  if not noctalia.copyToClipboard(value, mime) then
-    notify_error(tr("notify.copy_failed"), tr("panel.title"))
-    return false
+local SENSITIVE_COPY = 'wl-copy --sensitive --type "$2" < "$1"; rc=$?; rm -f "$1"; exit $rc'
+local sensitive_ok, copy_seq = nil, 0
+
+local function copy_fallback(value, mime)
+  if noctalia.copyToClipboard(value, mime) then return true end
+  notify_error(tr("notify.copy_failed"), tr("panel.title"))
+  return false
+end
+
+local function copy_secret(value, mime)
+  write_secret_digest(value)
+  if sensitive_ok == false or data_dir == nil then return copy_fallback(value, mime) end
+  copy_seq = copy_seq + 1
+  local temp = data_dir .. "/copy-" .. tostring(noctalia.nowMs()) .. "-" .. tostring(copy_seq) .. ".txt"
+  if not noctalia.writeFile(temp, value) then return copy_fallback(value, mime) end
+  local started = noctalia.runAsync({ "sh", "-c", SENSITIVE_COPY, "sh", temp, mime }, function(result)
+    noctalia.removeFile(temp)
+    if result ~= nil and result.exitCode == 0 then
+      sensitive_ok = true
+      return
+    end
+    sensitive_ok = false
+    copy_fallback(value, mime)
+  end)
+  if not started then
+    noctalia.removeFile(temp)
+    sensitive_ok = false
+    return copy_fallback(value, mime)
   end
-  if sensitive then write_secret_digest(value) end
   return true
+end
+
+local function copy(value, mime, sensitive)
+  if sensitive and mime == "text/plain" then return copy_secret(value, mime) end
+  if sensitive then write_secret_digest(value) end
+  return copy_fallback(value, mime)
 end
 
 local function copy_text(text, sensitive, paste, focus)
@@ -927,7 +957,7 @@ local function secret_fields(item)
     rows[1] = field_row(tr(entry_kind(entry) == "key" and "panel.kind.key" or "panel.kind.password"), revealed and reveal_value or string.rep("•", 8), true, entry.password, colors, "row-password",
       function() open_password_edit(item) end, nil, { shown = revealed, on_toggle = function() toggle_reveal(item) end })
     for _, entry_field in ipairs(entry.fields) do
-      rows[#rows + 1] = field_row(entry_field.key, entry_field.value, false, entry_field.value, colors, nil,
+      rows[#rows + 1] = field_row(entry_field.key, entry_field.value, true, entry_field.value, colors, nil,
         function() open_field(item, entry_field) end,
         function()
           field_delete = entry_field.key

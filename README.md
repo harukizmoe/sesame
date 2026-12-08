@@ -17,7 +17,8 @@ Sesame needs Noctalia 5.6.0 or newer and these commands on `PATH`:
 
 - `gopass`, with a store under `~/.local/share/gopass/stores`.
 - `wl-copy` and `wl-paste` from `wl-clipboard`, for clipboard access and image
-  capture.
+  capture. Sensitive copies use `wl-copy --sensitive`, available in
+  `wl-clipboard` 2.3.0 and newer; older versions fall back to a plain copy.
 - `wtype` to type a value into the focused window. `ydotool` is used when
   `wtype` is absent.
 - `openssl`, for generated passwords and keys and for the encrypted history
