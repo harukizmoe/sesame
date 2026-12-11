@@ -23,9 +23,11 @@ end
 
 function M.preview(text, maxChars)
   if type(text) ~= "string" then return "" end
-  local line = trim((text:gsub("[%z\1-\31\127]+", " "):gsub("%s+", " ")))
   local limit = maxChars or PREVIEW_CHARS
-  return cut(line, limit) .. (#line > limit and "..." or "")
+  local sample = text:sub(1, math.max(limit * 8, 1024))
+  local line = trim((sample:gsub("[%z\1-\31\127]+", " "):gsub("%s+", " ")))
+  local more = #text > #sample or #line > limit
+  return cut(line, limit) .. (more and "..." or "")
 end
 
 function M.parse_list(stdout)
@@ -262,14 +264,16 @@ function M.secret_item(name, fields)
 end
 
 function M.text_item(text, ts)
+  local body = type(text) == "string" and text or ""
+  local sample = body:sub(1, 1024)
   return {
-    id = "clip:" .. tostring(ts) .. ":" .. tostring(M.hash(text)),
+    id = "clip:" .. tostring(ts) .. ":" .. tostring(#body) .. ":" .. tostring(M.hash(sample)),
     source = "clip",
     kind = "text",
-    title = M.preview(text),
+    title = M.preview(body),
     subtitle = "",
     ts = ts,
-    payload = { text = text },
+    payload = { text = body },
   }
 end
 
@@ -311,8 +315,9 @@ end
 
 function M.line_count(text)
   if type(text) ~= "string" or text == "" then return 0 end
+  local sample = text:sub(1, 8192)
   local count = 1
-  for _ in text:gmatch("\n") do count = count + 1 end
+  for _ in sample:gmatch("\n") do count = count + 1 end
   return count
 end
 
