@@ -8,8 +8,8 @@ local IMAGE_MIMES = { "image/png", "image/jpeg", "image/webp" }
 local IMAGE_EXT = { ["image/png"] = "png", ["image/jpeg"] = "jpg", ["image/webp"] = "webp" }
 
 local KEY_NAME = "personal/sesame-history-key"
-local ENC_CMD = 'printf "%s\n" "$1" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass stdin -in "$2" -out "$3"; rc=$?; rm -f "$2"; if [ $rc -ne 0 ]; then rm -f "$3"; exit $rc; fi; base64 -w0 "$3" > "$4"; rc=$?; rm -f "$3"; if [ $rc -ne 0 ]; then rm -f "$4"; exit $rc; fi; chmod 600 "$4" || { rm -f "$4"; exit 1; }'
-local DEC_CMD = 'base64 -d "$2" > "$3" && printf "%s\n" "$1" | openssl enc -d -aes-256-cbc -pbkdf2 -pass stdin -in "$3"; rc=$?; rm -f "$3"; exit $rc'
+local ENC_CMD = 'key=$(gopass show -o "$1") || { rm -f "$2"; exit 1; }; [ -n "$key" ] || { rm -f "$2"; exit 1; }; printf "%s\n" "$key" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass stdin -in "$2" -out "$3"; rc=$?; rm -f "$2"; if [ $rc -ne 0 ]; then rm -f "$3"; exit $rc; fi; base64 -w0 "$3" > "$4"; rc=$?; rm -f "$3"; if [ $rc -ne 0 ]; then rm -f "$4"; exit $rc; fi; chmod 600 "$4" || { rm -f "$4"; exit 1; }'
+local DEC_CMD = 'key=$(gopass show -o "$1") || exit 1; [ -n "$key" ] || exit 1; base64 -d "$2" > "$3"; rc=$?; if [ $rc -ne 0 ]; then rm -f "$3"; exit $rc; fi; printf "%s\n" "$key" | openssl enc -d -aes-256-cbc -pbkdf2 -pass stdin -in "$3"; rc=$?; rm -f "$3"; exit $rc'
 
 local history = {}
 local last_text, last_image_hash = nil, nil
@@ -77,7 +77,7 @@ local function save(done)
   if not ok then return stop("could not save history: " .. tostring(err)) end
   save_busy = true
   local epoch = persist_epoch
-  run({ "sh", "-c", ENC_CMD, "sh", history_key, tmp_path, enc_bin_path, enc_tmp_path }, function(_, encrypted)
+  run({ "sh", "-c", ENC_CMD, "sh", KEY_NAME, tmp_path, enc_bin_path, enc_tmp_path }, function(_, encrypted)
     save_busy = false
     local good = encrypted and persist and load_state == "ready" and epoch == persist_epoch
     if good then
@@ -213,7 +213,7 @@ local function start_persist()
       migrate()
       return
     end
-    run({ "sh", "-c", DEC_CMD, "sh", key, enc_path, dec_path }, function(result, decrypted)
+    run({ "sh", "-c", DEC_CMD, "sh", KEY_NAME, enc_path, dec_path }, function(result, decrypted)
       if not persist or epoch ~= persist_epoch then return end
       if not decrypted then
         block("could not decrypt history.enc; leaving it untouched")
