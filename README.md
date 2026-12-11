@@ -76,8 +76,10 @@ its key glyph to open the picker.
   plugin data. Images are cached under `images/`, capped at 20, and deleted when
   they leave the list or the service stops.
 - The service polls the clipboard once a second. Image capture runs `wl-paste`
-  and `file`. Password actions run `gopass` and `openssl`. Nothing is sent over
-  the network.
+  and `file`. Password actions run `gopass` and `openssl`. Sesame itself makes no
+  network requests. gopass may push to its configured git remote after
+  `gopass insert` or `gopass rm` when `core.autopush` is enabled; Sesame does
+  not change gopass settings.
 - Paste closes the panel and lets the compositor restore focus, then types after
   a short delay. When `NIRI_SOCKET` is set, Sesame checks `niri msg --json
   focused-window` first and copies without typing if niri cannot report a
