@@ -6,6 +6,7 @@ local IMAGE_LIMIT = 20
 local IMAGE_PROBE_MS = 2000
 local IMAGE_MIMES = { "image/png", "image/jpeg", "image/webp" }
 local IMAGE_EXT = { ["image/png"] = "png", ["image/jpeg"] = "jpg", ["image/webp"] = "webp" }
+local SENSITIVE_TYPE = "x-kde-passwordManagerHint"
 
 local KEY_NAME = "personal/sesame-history-key"
 local ENC_CMD = 'key=$(gopass show -o "$1") || { rm -f "$2"; exit 1; }; [ -n "$key" ] || { rm -f "$2"; exit 1; }; printf "%s\n" "$key" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass stdin -in "$2" -out "$3"; rc=$?; rm -f "$2"; if [ $rc -ne 0 ]; then rm -f "$3"; exit $rc; fi; base64 -w0 "$3" > "$4"; rc=$?; rm -f "$3"; if [ $rc -ne 0 ]; then rm -f "$4"; exit $rc; fi; chmod 600 "$4" || { rm -f "$4"; exit 1; }'
@@ -13,6 +14,7 @@ local DEC_CMD = 'key=$(gopass show -o "$1") || exit 1; [ -n "$key" ] || exit 1; 
 
 local history = {}
 local last_text, last_image_hash = nil, nil
+local checking_text = nil
 local last_image_probe, image_probe_busy = 0, false
 local limit, persist = 200, false
 local data_dir, plain_path, enc_path, tmp_path, dec_path, enc_bin_path, enc_tmp_path, image_dir
@@ -303,6 +305,19 @@ local function push(text, now)
   put_front({ text = text, ts = now }, find_entry(function(entry) return entry.text == text end))
 end
 
+local function accept_text(text, now)
+  if checking_text ~= nil or type(text) ~= "string" or text == "" or text == last_text then return end
+  checking_text = text
+  run({ "wl-paste", "--list-types" }, function(result, ok)
+    checking_text = nil
+    if ok and (result.stdout or ""):find(SENSITIVE_TYPE, 1, true) ~= nil then
+      last_text, last_image_hash = text, nil
+      return
+    end
+    push(text, now)
+  end)
+end
+
 local function push_image(image, now)
   if last_image_hash == image.hash then return end
   last_image_hash, last_text = image.hash, nil
@@ -427,7 +442,7 @@ apply_config()
 noctalia.setUpdateInterval(1000)
 
 local seed = noctalia.clipboardText()
-if seed then push(seed, noctalia.nowMs()) end
+if seed then accept_text(seed, noctalia.nowMs()) end
 publish()
 
 function update()
@@ -435,7 +450,7 @@ function update()
   clear_secret(now)
   local text = noctalia.clipboardText()
   if text ~= nil and text ~= "" then
-    push(text, now)
+    accept_text(text, now)
   else
     probe_image(now)
   end
