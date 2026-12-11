@@ -310,7 +310,13 @@ local function accept_text(text, now)
   checking_text = text
   run({ "wl-paste", "--list-types" }, function(result, ok)
     checking_text = nil
-    if ok and (result.stdout or ""):find(SENSITIVE_TYPE, 1, true) ~= nil then
+    if not ok then
+      last_text, last_image_hash = text, nil
+      noctalia.log("sesame: could not inspect clipboard types; not recording")
+      return
+    end
+    if noctalia.clipboardText() ~= text then return end
+    if (result.stdout or ""):find(SENSITIVE_TYPE, 1, true) ~= nil then
       last_text, last_image_hash = text, nil
       return
     end
