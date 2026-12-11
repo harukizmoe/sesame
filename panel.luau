@@ -112,13 +112,16 @@ local function write_secret_digest(text)
   noctalia.state.set("secret_clear_at", seconds > 0 and (noctalia.nowMs() + seconds * 1000) or 0)
 end
 
-local PASTE_CMD = 'if [ -n "$NIRI_SOCKET" ]; then out=$(niri msg --json focused-window 2>/dev/null) || exit 3; printf "%s" "$out" | grep -q \'"id"\' || exit 3; fi; sleep 0.2; if command -v wtype >/dev/null 2>&1; then wtype -M ctrl -k v -m ctrl; else ydotool key 29:1 47:1 47:0 29:0; fi'
+local TYPE_CMD = 'sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype - < "$1"; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool type -f "$1"; rc=$?; fi; rm -f "$1"; exit $rc'
+local PASTE_CMD = 'if [ -n "$NIRI_SOCKET" ]; then out=$(niri msg --json focused-window 2>/dev/null) || exit 3; printf "%s" "$out" | grep -q \'"id"\' || exit 3; fi; sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype -M ctrl -k v -m ctrl; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool key 29:1 47:1 47:0 29:0; rc=$?; fi; exit $rc'
 
 local function paste_after_close()
   run({ "sh", "-c", PASTE_CMD }, function(result, ok)
     if ok then return end
-    if result == nil or result.exitCode == 3 then
+    if result ~= nil and result.exitCode == 3 then
       notify_error(tr("notify.paste_failed"), tr("notify.paste_failed_body"))
+    else
+      notify_error(tr("notify.input_failed"), tr("notify.input_failed_body"))
     end
   end)
 end
@@ -228,10 +231,10 @@ local function type_text(text)
     return
   end
   panel.close()
-  run({ "sh", "-c", 'sleep 0.2; if command -v wtype >/dev/null 2>&1; then wtype - < "$1"; else ydotool type -f "$1"; fi; rm -f "$1"', "sh", path }, function(_, ok)
+  run({ "sh", "-c", TYPE_CMD, "sh", path }, function(_, ok)
     if not ok then
       noctalia.removeFile(path)
-      notify_error(tr("notify.type_failed"), tr("panel.title"))
+      notify_error(tr("notify.input_failed"), tr("notify.input_failed_body"))
     end
   end)
 end
