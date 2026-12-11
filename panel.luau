@@ -4,6 +4,7 @@ local model = require("./lib/model.luau")
 local gopass = require("./lib/gopass.luau")
 
 local MAX_RESULTS = 100
+local PAGE_SIZE = 20
 local PREVIEW_CHARS = 6000
 local LEFT_WIDTH = 300
 local IMAGE_WIDTH = 560
@@ -758,7 +759,7 @@ local function form_pane(title, fields, error, actions, opts)
   return col(children, props)
 end
 
-local function item_meta(item)
+local function item_meta(item, with_lines)
   if item.kind == "secret" then
     if item.username ~= nil and item.username ~= "" then
       if item.subtitle ~= "" then return tr("panel.meta.secret_user", { user = item.username, folder = item.subtitle }) end
@@ -777,7 +778,9 @@ local function item_meta(item)
     end
     return prefix .. size .. " · " .. ext
   end
-  return tr("panel.meta.text", { age = prefix, size = model.size_label(#item.payload.text), lines = tostring(model.line_count(item.payload.text)) })
+  local size = model.size_label(#item.payload.text)
+  if with_lines == false then return tr("panel.meta.text_short", { age = prefix, size = size }) end
+  return tr("panel.meta.text", { age = prefix, size = size, lines = tostring(model.line_count(item.payload.text)) })
 end
 
 local function focus_row(item, index, click_id)
@@ -801,7 +804,7 @@ local function render_row(item, index)
     glyph(item.kind == "image" and "photo" or item.kind == "secret" and "key" or "file-text", 16, item.kind == "secret" and "primary" or "on_surface_variant"),
     col({
       title_line,
-      label(item_meta(item), { fontSize = 11, color = "on_surface_variant", maxLines = 1 }),
+      label(item_meta(item, false), { fontSize = 11, color = "on_surface_variant", maxLines = 1 }),
     }, { gap = 1, flexGrow = 1 }),
   }
   if item.pinned == true then children[#children + 1] = glyph("pin-filled", 12, "primary") end
@@ -1245,8 +1248,10 @@ local function show_source(next)
 end
 
 render = function()
+  local first = math.floor((selected - 1) / PAGE_SIZE) * PAGE_SIZE + 1
+  local last = math.min(#visible, first + PAGE_SIZE - 1)
   local rows = {}
-  for index, item in ipairs(visible) do rows[#rows + 1] = render_row(item, index) end
+  for index = first, last do rows[#rows + 1] = render_row(visible[index], index) end
   local current = selected_item()
   local list = #rows == 0 and empty_list() or scroll(rows, { flexGrow = 1, gap = 2, revealKey = current and ("row-" .. current.id) or "" })
   local tabs = row({
@@ -1258,6 +1263,11 @@ render = function()
     input("query_" .. tostring(input_key), query, source == "clip" and tr("panel.placeholder_clip") or tr("panel.placeholder_secret"), not create.open, set_query, function() activate_current(nil) end),
     list,
   }
+  local pages = math.max(1, math.ceil(#visible / PAGE_SIZE))
+  if pages > 1 then
+    local page = math.floor((selected - 1) / PAGE_SIZE) + 1
+    left[#left + 1] = label(tostring(page) .. " / " .. tostring(pages), { fontSize = 10, color = "on_surface_variant", textAlign = "center" })
+  end
   if source == "secret" then
     left[#left + 1] = row({
       button(tr("panel.new_secret"), open_create, { glyph = "plus", flexGrow = 1, enabled = not create.open, controlSize = "sm" }),
@@ -1369,13 +1379,17 @@ function onKey(chord, pressed)
     if chord == "Ctrl+n" then cancel_create() end
     return
   end
-  if field.open and (chord == "Up" or chord == "Down") then
+  if field.open and (chord == "Up" or chord == "Down" or chord == "PageUp" or chord == "PageDown") then
     return
   end
   if chord == "Up" then
     move(-1)
   elseif chord == "Down" then
     move(1)
+  elseif chord == "PageUp" or chord == "Page_Up" then
+    move(-PAGE_SIZE)
+  elseif chord == "PageDown" or chord == "Page_Down" then
+    move(PAGE_SIZE)
   elseif chord == "Ctrl+Return" then
     activate_current("type")
   elseif chord == "Ctrl+d" then
