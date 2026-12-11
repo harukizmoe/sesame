@@ -2,6 +2,7 @@
 
 local model = require("./lib/model.luau")
 local gopass = require("./lib/gopass.luau")
+local focus = require("./lib/focus.luau")
 
 local MAX_RESULTS = 100
 local PAGE_SIZE = 20
@@ -34,6 +35,7 @@ local source, query, selected = "clip", "", 1
 local input_key, refresh_token, entry_token = 0, 0, 0
 local generating, gen_token = false, 0
 local open = false
+local open_target = nil
 local loading, load_failed = false, false
 local clicked = nil
 local reveal_name, reveal_value, reveal_token = nil, nil, 0
@@ -114,13 +116,24 @@ local function write_secret_digest(text)
   noctalia.state.set("secret_clear_at", seconds > 0 and (noctalia.nowMs() + seconds * 1000) or 0)
 end
 
-local TYPE_CMD = 'sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype - < "$1"; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool type -f "$1"; rc=$?; fi; rm -f "$1"; exit $rc'
-local PASTE_CMD = 'if [ -z "$NIRI_SOCKET" ]; then exit 3; fi; out=$(niri msg --json focused-window 2>/dev/null) || exit 3; printf "%s" "$out" | grep -q \'"id"\' || exit 3; sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype -M ctrl -k v -m ctrl; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool key 29:1 47:1 47:0 29:0; rc=$?; fi; exit $rc'
+local function capture_target()
+  open_target = nil
+  run({ "niri", "msg", "--json", "windows" }, function(result, ok)
+    open_target = ok and focus.last_focused_id(result and result.stdout) or nil
+    if open_target == nil then
+      noctalia.log("sesame: could not capture the window behind the panel")
+    end
+  end)
+end
 
-local function paste_after_close()
-  run({ "sh", "-c", PASTE_CMD }, function(result, ok)
+local TYPE_CMD = focus.check_command("2") .. 'sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype - < "$1"; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool type -f "$1"; rc=$?; fi; rm -f "$1"; exit $rc'
+local PASTE_CMD = focus.check_command("1") .. 'sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype -M ctrl -k v -m ctrl; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool key 29:1 47:1 47:0 29:0; rc=$?; fi; exit $rc'
+
+local function paste_after_close(target)
+  run({ "sh", "-c", PASTE_CMD, "sh", tostring(target) }, function(result, ok)
     if ok then return end
     if result ~= nil and result.exitCode == 3 then
+      noctalia.log("sesame: paste target changed before input")
       notify_error(tr("notify.paste_failed"), tr("notify.paste_failed_body"))
     else
       notify_error(tr("notify.input_failed"), tr("notify.input_failed_body"))
@@ -129,8 +142,14 @@ local function paste_after_close()
 end
 
 local function close_and_paste(paste)
+  if not paste then panel.close() return end
   panel.close()
-  if paste then paste_after_close() end
+  if open_target == nil then
+    noctalia.log("sesame: paste target window was not captured")
+    notify_error(tr("notify.paste_failed"), tr("notify.paste_failed_body"))
+    return
+  end
+  paste_after_close(open_target)
 end
 
 local SENSITIVE_COPY = 'wl-copy --sensitive --type "$2" < "$1"; rc=$?; rm -f "$1"; exit $rc'
@@ -232,10 +251,21 @@ local function type_text(text)
     notify_error(tr("notify.type_failed"), tr("panel.title"))
     return
   end
+  local target = open_target
   panel.close()
-  run({ "sh", "-c", TYPE_CMD, "sh", path }, function(_, ok)
-    if not ok then
-      noctalia.removeFile(path)
+  if target == nil then
+    noctalia.log("sesame: type target window was not captured")
+    noctalia.removeFile(path)
+    notify_error(tr("notify.focus_failed"), tr("notify.focus_failed_body"))
+    return
+  end
+  run({ "sh", "-c", TYPE_CMD, "sh", path, tostring(target) }, function(result, ok)
+    if ok then return end
+    noctalia.removeFile(path)
+    if result ~= nil and result.exitCode == 3 then
+      noctalia.log("sesame: type target changed before input")
+      notify_error(tr("notify.focus_failed"), tr("notify.focus_failed_body"))
+    else
       notify_error(tr("notify.input_failed"), tr("notify.input_failed_body"))
     end
   end)
@@ -1345,6 +1375,7 @@ end
 
 function onOpen(context)
   open = true
+  capture_target()
   input_key = input_key + 1
   source = "clip"
   query = type(context) == "string" and context or ""
