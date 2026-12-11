@@ -25,8 +25,9 @@ Sesame needs Noctalia 5.6.0 or newer and these commands on `PATH`:
   file.
 - `file` to read image dimensions, `grep` for the niri focus check, and
   `coreutils` for `sha256sum`, `base64`, and `sleep`.
-- `niri` is required for paste. Sesame checks a focused window through its IPC
-  socket before typing; without that confirmation it copies the value only.
+- `niri` is required for type and paste. Sesame records the most recently
+  focused window through its IPC socket when the panel opens and checks the
+  focused window id again after; without that confirmation it types nothing.
 
 ## Usage
 
@@ -80,9 +81,9 @@ its key glyph to open the picker.
   network requests. gopass may push to its configured git remote after
   `gopass insert` or `gopass rm` when `core.autopush` is enabled; Sesame does
   not change gopass settings.
-- Paste closes the panel and lets the compositor restore focus, then types after
-  a short delay. Sesame checks `niri msg --json focused-window` through
-  `NIRI_SOCKET` first. Without that confirmation it copies the value and does
-  not type.
-- Sesame is designed for Wayland. On compositors other than Niri, paste copies
-  the value without typing because focus cannot be confirmed.
+- Type and paste record the most recently focused window through
+  `niri msg --json windows` when the panel opens, then compare the focused
+  window id after close. A mismatch copies the value for paste and types
+  nothing; type writes nothing.
+- Sesame is designed for Wayland. On compositors other than Niri, type and paste
+  do not inject input because focus cannot be confirmed. Paste copies the value.

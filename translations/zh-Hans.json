@@ -152,6 +152,8 @@
     "paste_failed_body": "值已复制。无法确认焦点，因此没有发送按键。",
     "input_failed": "无法向当前窗口输入内容",
     "input_failed_body": "没有输入任何内容。请检查 wtype 或 ydotool 在当前会话是否可用。",
+    "focus_failed": "无法确认当前窗口",
+    "focus_failed_body": "没有输入任何内容，焦点无法确认。",
     "sensitive_unavailable": "敏感复制需要 wl-clipboard 2.3.0 或更新版本。复制仍可用，但剪贴板历史可能记录该值。",
     "type_failed": "无法写入用于输入法的临时文件",
     "clear_failed": "无法清空剪贴板",
