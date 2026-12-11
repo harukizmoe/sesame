@@ -114,7 +114,7 @@ local function write_secret_digest(text)
 end
 
 local TYPE_CMD = 'sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype - < "$1"; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool type -f "$1"; rc=$?; fi; rm -f "$1"; exit $rc'
-local PASTE_CMD = 'if [ -n "$NIRI_SOCKET" ]; then out=$(niri msg --json focused-window 2>/dev/null) || exit 3; printf "%s" "$out" | grep -q \'"id"\' || exit 3; fi; sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype -M ctrl -k v -m ctrl; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool key 29:1 47:1 47:0 29:0; rc=$?; fi; exit $rc'
+local PASTE_CMD = 'if [ -z "$NIRI_SOCKET" ]; then exit 3; fi; out=$(niri msg --json focused-window 2>/dev/null) || exit 3; printf "%s" "$out" | grep -q \'"id"\' || exit 3; sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype -M ctrl -k v -m ctrl; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool key 29:1 47:1 47:0 29:0; rc=$?; fi; exit $rc'
 
 local function paste_after_close()
   run({ "sh", "-c", PASTE_CMD }, function(result, ok)
