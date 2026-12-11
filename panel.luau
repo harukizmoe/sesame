@@ -1,6 +1,7 @@
 --!nonstrict
 
 local model = require("./lib/model.luau")
+local gopass = require("./lib/gopass.luau")
 
 local MAX_RESULTS = 100
 local PREVIEW_CHARS = 6000
@@ -257,7 +258,7 @@ end
 local function with_entry(name, callback)
   local cached = entry_cache[name]
   if cached ~= nil then callback(cached) return end
-  run({ "gopass", "show", "-n", name }, function(result, ok)
+  run(gopass.show_entry_argv(name), function(result, ok)
     if not ok then callback(nil, err_text(result)) return end
     local entry = model.parse_entry(result.stdout)
     entry_cache[name] = entry
@@ -428,7 +429,7 @@ local function save_error(reason, key)
 end
 
 local function write_entry(name, prefix, mutate, done)
-  run({ "gopass", "show", "-n", name }, function(result, ok)
+  run(gopass.show_entry_argv(name), function(result, ok)
     if not ok then done(false, "read") return end
     local content = mutate(result.stdout)
     if content == nil then done(false, "duplicate") return end
