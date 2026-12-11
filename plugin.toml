@@ -7,7 +7,7 @@ license = "MIT"
 icon = "key"
 description = "Search gopass entries and clipboard history from one panel."
 tags = ["panel", "privacy", "productivity", "utility"]
-dependencies = ["gopass", "wl-copy", "wl-paste", "wtype", "ydotool", "openssl", "file", "coreutils", "niri"]
+dependencies = ["gopass", "wl-copy", "wl-paste", "wtype", "ydotool", "openssl", "file", "coreutils", "grep"]
 
 [[setting]]
 key = "history_limit"

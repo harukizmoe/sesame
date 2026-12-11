@@ -14,7 +14,6 @@ local DEC_CMD = 'key=$(gopass show -o "$1") || exit 1; [ -n "$key" ] || exit 1; 
 local history = {}
 local last_text, last_image_hash = nil, nil
 local last_image_probe, image_probe_busy = 0, false
-local last_focus_id, focus_busy, last_focus_poll = nil, false, 0
 local limit, persist = 200, false
 local data_dir, plain_path, enc_path, tmp_path, dec_path, enc_bin_path, enc_tmp_path, image_dir
 local history_key = nil
@@ -434,19 +433,6 @@ publish()
 function update()
   local now = noctalia.nowMs()
   clear_secret(now)
-  if not focus_busy and now - last_focus_poll >= 1000 then
-    focus_busy = true
-    last_focus_poll = now
-    run({ "niri", "msg", "--json", "focused-window" }, function(result, ok)
-      focus_busy = false
-      if not ok then return end
-      local id = (result.stdout or ""):match('"id"%s*:%s*(%d+)')
-      if id ~= nil and id ~= last_focus_id then
-        last_focus_id = id
-        noctalia.state.set("focus_window", tonumber(id))
-      end
-    end)
-  end
   local text = noctalia.clipboardText()
   if text ~= nil and text ~= "" then
     push(text, now)

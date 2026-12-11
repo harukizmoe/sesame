@@ -112,17 +112,20 @@ local function write_secret_digest(text)
   noctalia.state.set("secret_clear_at", seconds > 0 and (noctalia.nowMs() + seconds * 1000) or 0)
 end
 
-local function paste_after_close(focus)
-  local prefix = ""
-  if type(focus) == "number" then
-    prefix = "niri msg action focus-window --id " .. math.floor(focus) .. " >/dev/null 2>&1; sleep 0.2; "
-  end
-  run({ "sh", "-c", prefix .. "if command -v wtype >/dev/null 2>&1; then wtype -M ctrl -k v -m ctrl; else ydotool key 29:1 47:1 47:0 29:0; fi" })
+local PASTE_CMD = 'if [ -n "$NIRI_SOCKET" ]; then out=$(niri msg --json focused-window 2>/dev/null) || exit 3; printf "%s" "$out" | grep -q \'"id"\' || exit 3; fi; sleep 0.2; if command -v wtype >/dev/null 2>&1; then wtype -M ctrl -k v -m ctrl; else ydotool key 29:1 47:1 47:0 29:0; fi'
+
+local function paste_after_close()
+  run({ "sh", "-c", PASTE_CMD }, function(result, ok)
+    if ok then return end
+    if result == nil or result.exitCode == 3 then
+      notify_error(tr("notify.paste_failed"), tr("notify.paste_failed_body"))
+    end
+  end)
 end
 
-local function close_and_paste(paste, focus)
+local function close_and_paste(paste)
   panel.close()
-  if paste then paste_after_close(focus) end
+  if paste then paste_after_close() end
 end
 
 local SENSITIVE_COPY = 'wl-copy --sensitive --type "$2" < "$1"; rc=$?; rm -f "$1"; exit $rc'
@@ -195,13 +198,13 @@ end
 
 probe_sensitive()
 
-local function copy_text(text, sensitive, paste, focus)
+local function copy_text(text, sensitive, paste)
   copy(text, "text/plain", sensitive, function(ok)
-    if ok then close_and_paste(paste, focus) end
+    if ok then close_and_paste(paste) end
   end)
 end
 
-local function copy_image(item, paste, focus)
+local function copy_image(item, paste)
   local mimes = { png = "image/png", jpg = "image/jpeg", webp = "image/webp" }
   local mime = mimes[item.image.ext] or "image/png"
   run({ "sh", "-c", 'wl-copy --type "$2" < "$1"', "sh", item.image.path, mime }, function(_, ok)
@@ -209,7 +212,7 @@ local function copy_image(item, paste, focus)
       notify_error(tr("notify.image_copy_failed"), tr("panel.image"))
       return
     end
-    close_and_paste(paste, focus)
+    close_and_paste(paste)
   end)
 end
 
@@ -344,14 +347,13 @@ local function activate(item, action)
   if item == nil then return end
   local chosen = action or noctalia.getConfig("default_action") or "copy"
   local paste = chosen == "paste"
-  local focus = paste and noctalia.state.get("focus_window") or nil
-  if item.kind == "image" then copy_image(item, paste, focus) return end
+  if item.kind == "image" then copy_image(item, paste) return end
   if item.kind == "text" then
-    if chosen == "type" then type_text(item.payload.text) else copy_text(item.payload.text, false, paste, focus) end
+    if chosen == "type" then type_text(item.payload.text) else copy_text(item.payload.text, false, paste) end
     return
   end
   with_secret(item.payload.name, function(value)
-    if chosen == "type" then type_text(value) else copy_text(value, true, paste, focus) end
+    if chosen == "type" then type_text(value) else copy_text(value, true, paste) end
   end)
 end
 

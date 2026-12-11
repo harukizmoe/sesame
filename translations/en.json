@@ -147,6 +147,8 @@
     "delete_failed_body": "{name}: {error}",
     "copy_failed": "Could not write to the clipboard",
     "image_copy_failed": "Could not copy the image",
+    "paste_failed": "Could not paste into the focused window",
+    "paste_failed_body": "The value is copied. Focus could not be confirmed, so it was not typed.",
     "sensitive_unavailable": "Sensitive copy needs wl-clipboard 2.3.0 or newer. Copying still works, but clipboard history may record the value.",
     "type_failed": "Could not write the temporary file for typing",
     "clear_failed": "Could not clear the clipboard",

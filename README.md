@@ -23,10 +23,10 @@ Sesame needs Noctalia 5.6.0 or newer and these commands on `PATH`:
   `wtype` is absent.
 - `openssl`, for generated passwords and keys and for the encrypted history
   file.
-- `file` to read image dimensions, and `coreutils` for `sha256sum`, `base64`,
-  and `sleep`.
-- `niri` is optional; when present, Sesame restores keyboard focus before
-  pasting.
+- `file` to read image dimensions, `grep` for the niri focus check, and
+  `coreutils` for `sha256sum`, `base64`, and `sleep`.
+- `niri` is optional; when its IPC socket is present, Sesame verifies it before
+  pasting and types only if a focused window is available.
 
 ## Usage
 
@@ -75,10 +75,13 @@ its key glyph to open the picker.
   (`personal/sesame-history-key`). The key is created on first use and never written to
   plugin data. Images are cached under `images/`, capped at 20, and deleted when
   they leave the list or the service stops.
-- The service polls the clipboard once a second and runs
-  `niri msg --json focused-window` to track the window that opened the panel.
-  Image capture runs `wl-paste` and `file`. Password actions run `gopass` and
-  `openssl`. Nothing is sent over the network.
+- The service polls the clipboard once a second. Image capture runs `wl-paste`
+  and `file`. Password actions run `gopass` and `openssl`. Nothing is sent over
+  the network.
+- Paste closes the panel and lets the compositor restore focus, then types after
+  a short delay. When `NIRI_SOCKET` is set, Sesame checks `niri msg --json
+  focused-window` first and copies without typing if niri cannot report a
+  focused window.
 - Sesame is designed for Wayland. On compositors other than Niri, paste still
-  works through `wtype`, but the panel cannot restore focus to the window it was
-  opened from.
+  works through `wtype`; it relies on the compositor to restore focus without a
+  confirmation step.
