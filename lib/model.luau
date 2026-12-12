@@ -2,7 +2,9 @@
 
 local M = {}
 local PREVIEW_CHARS = 120
+local SEARCH_BYTES = 512
 M.MAX_TEXT_BYTES = 65536
+local field_ranges
 
 local function trim(text) return (text:gsub("^%s+", ""):gsub("%s+$", "")) end
 
@@ -104,22 +106,19 @@ function M.parse_entry(stdout)
   local split = M.split_entry(stdout)
   local body = split.plain and "" or split.body
   local fields, index = {}, {}
-  for line in body:gmatch("[^\n]+") do
-    line = line:gsub("\r$", "")
-    if line:match("^%s*$") == nil and line:match("^%s*#") == nil then
-      local key, value = line:match("^([^:\n]-):(.*)$")
-      key = key ~= nil and trim(key) or nil
-      if key ~= nil and key ~= "" then
-        value = unquote(value)
-        local lower = key:lower()
-        local position = index[lower]
-        if position ~= nil then
-          fields[position].key = key
-          fields[position].value = value
-        else
-          fields[#fields + 1] = { key = key, value = value }
-          index[lower] = #fields
-        end
+  local _, ranges = field_ranges(body)
+  for _, range in ipairs(ranges) do
+    local key = trim(range.key)
+    if key ~= "" then
+      local value = unquote(range.value)
+      local lower = key:lower()
+      local position = index[lower]
+      if position ~= nil then
+        fields[position].key = key
+        fields[position].value = value
+      else
+        fields[#fields + 1] = { key = key, value = value }
+        index[lower] = #fields
       end
     end
   end
@@ -185,53 +184,96 @@ local function field_line(line)
   return key, indent
 end
 
+local function leading_space(line)
+  return line:match("^(%s*)") or ""
+end
+
+local function is_block_scalar(value)
+  return value ~= nil and value:match("^%s*[|>][%-+]?%s*$") ~= nil
+end
+
+local function continuation_end(lines, at, indent)
+  local last = at
+  local i = at + 1
+  while i <= #lines do
+    local line = lines[i]
+    if line:match("^%s*$") then
+      last = i
+    elseif #leading_space(line) > #indent then
+      last = i
+    else
+      break
+    end
+    i = i + 1
+  end
+  return last
+end
+
+field_ranges = function(body)
+  local lines = split_lines(body)
+  local ranges = {}
+  local i = 1
+  while i <= #lines do
+    local line = lines[i]
+    local key, indent = field_line(line)
+    if key ~= nil then
+      local value = line:match("^%s*[^:%s][^:]*:(.*)$") or ""
+      local stop = i
+      if is_block_scalar(value) then stop = continuation_end(lines, i, indent) end
+      ranges[#ranges + 1] = { key = key, value = value, indent = indent, first = i, last = stop }
+      i = stop + 1
+    else
+      i = i + 1
+    end
+  end
+  return lines, ranges
+end
+
 function M.field_in_entry(raw, key, ignore)
   if type(key) ~= "string" then return false end
   local split = M.split_entry(raw)
   local wanted = key:lower()
   local skip = type(ignore) == "string" and ignore:lower() or nil
-  for line in split.body:gmatch("[^\n]+") do
-    local found = field_line(line)
-    if found ~= nil then
-      local name = found:lower()
-      if name == wanted and (skip == nil or name ~= skip) then return true end
-    end
+  local _, ranges = field_ranges(split.body)
+  for _, range in ipairs(ranges) do
+    local name = range.key:lower()
+    if name == wanted and (skip == nil or name ~= skip) then return true end
   end
   return false
 end
 
-local function find_last_field(lines, key)
+local function last_range(ranges, key)
   local wanted = key:lower()
-  for i = #lines, 1, -1 do
-    local found, indent = field_line(lines[i])
-    if found ~= nil and found:lower() == wanted then return i, indent end
+  for i = #ranges, 1, -1 do
+    if ranges[i].key:lower() == wanted then return ranges[i] end
   end
 end
 
 function M.set_field(raw, old_key, key, value)
   local split = M.split_entry(raw)
-  if split.plain or type(old_key) ~= "string" then return M.append_field(split.raw, key, value) end
-  local lines = split_lines(split.body)
-  local at, indent = find_last_field(lines, old_key)
-  if at == nil then return M.append_field(split.raw, key, value) end
-  lines[at] = indent .. key .. ": " .. yaml_scalar(value)
+  if split.plain or type(old_key) ~= "string" then return nil, "missing" end
+  local lines, ranges = field_ranges(split.body)
+  local range = last_range(ranges, old_key)
+  if range == nil then return nil, "missing" end
+  for i = range.last, range.first + 1, -1 do table.remove(lines, i) end
+  lines[range.first] = range.indent .. key .. ": " .. yaml_scalar(value)
   return split.head .. join_body(lines, split.body)
 end
 
 function M.delete_field(raw, key)
   local split = M.split_entry(raw)
-  if split.plain or type(key) ~= "string" then return split.raw end
-  local lines = split_lines(split.body)
+  if split.plain or type(key) ~= "string" then return nil, "missing" end
+  local lines, ranges = field_ranges(split.body)
   local wanted = key:lower()
   local removed = false
-  for i = #lines, 1, -1 do
-    local found = field_line(lines[i])
-    if found ~= nil and found:lower() == wanted then
-      table.remove(lines, i)
+  for i = #ranges, 1, -1 do
+    local range = ranges[i]
+    if range.key:lower() == wanted then
+      for j = range.last, range.first, -1 do table.remove(lines, j) end
       removed = true
     end
   end
-  if not removed then return split.raw end
+  if not removed then return nil, "missing" end
   return split.head .. join_body(lines, split.body)
 end
 
@@ -359,7 +401,9 @@ function M.filter(items, query, score, limit)
     consider(item, item.subtitle)
     consider(item, item.search)
     consider(item, item.keywords)
-    if item.payload then consider(item, item.payload.text) end
+    if item.payload and type(item.payload.text) == "string" then
+      consider(item, item.payload.text:sub(1, SEARCH_BYTES))
+    end
   end
 
   local ranked = {}
