@@ -4,8 +4,8 @@ local model = require("./lib/model.luau")
 local gopass = require("./lib/gopass.luau")
 local focus = require("./lib/focus.luau")
 
-local MAX_RESULTS = 100
-local PAGE_SIZE = 20
+local MAX_RESULTS = 10000
+local PAGE_SIZE = 5
 local PREVIEW_CHARS = 6000
 local LEFT_WIDTH = 300
 local IMAGE_WIDTH = 560
@@ -88,8 +88,8 @@ local function normalize_history(value)
   return model.sort_pinned(list)
 end
 
-local function age_label(ts)
-  local age = model.age(ts, noctalia.nowMs())
+local function age_label(ts, now)
+  local age = model.age(ts, now or noctalia.nowMs())
   if age == nil then return "" end
   if age.key == "now" then return tr("panel.age.now") end
   return tr("panel.age." .. age.key, { count = tostring(age.count) })
@@ -116,18 +116,8 @@ local function write_secret_digest(text)
   noctalia.state.set("secret_clear_at", seconds > 0 and (noctalia.nowMs() + seconds * 1000) or 0)
 end
 
-local function capture_target()
-  open_target = nil
-  run({ "niri", "msg", "--json", "windows" }, function(result, ok)
-    open_target = ok and focus.last_focused_id(result and result.stdout) or nil
-    if open_target == nil then
-      noctalia.log("sesame: could not capture the window behind the panel")
-    end
-  end)
-end
-
-local TYPE_CMD = focus.check_command("2") .. 'sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype - < "$1"; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool type -f "$1"; rc=$?; fi; rm -f "$1"; exit $rc'
-local PASTE_CMD = focus.check_command("1") .. 'sleep 0.2; rc=4; if command -v wtype >/dev/null 2>&1; then wtype -M ctrl -k v -m ctrl; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool key 29:1 47:1 47:0 29:0; rc=$?; fi; exit $rc'
+local TYPE_CMD = 'sleep 0.2; ' .. focus.check_command("2") .. 'rc=4; if command -v wtype >/dev/null 2>&1; then wtype - < "$1"; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool type -f "$1"; rc=$?; fi; rm -f "$1"; exit $rc'
+local PASTE_CMD = 'sleep 0.2; ' .. focus.check_command("1") .. 'rc=4; if command -v wtype >/dev/null 2>&1; then wtype -M ctrl -k v -m ctrl; rc=$?; fi; if [ $rc -ne 0 ] && command -v ydotool >/dev/null 2>&1; then ydotool key 29:1 47:1 47:0 29:0; rc=$?; fi; exit $rc'
 
 local function paste_after_close(target)
   run({ "sh", "-c", PASTE_CMD, "sh", tostring(target) }, function(result, ok)
@@ -136,7 +126,7 @@ local function paste_after_close(target)
       noctalia.log("sesame: paste target changed before input")
       notify_error(tr("notify.paste_failed"), tr("notify.paste_failed_body"))
     else
-      notify_error(tr("notify.input_failed"), tr("notify.input_failed_body"))
+      notify_error(tr("notify.paste_input_failed"), tr("notify.paste_input_failed_body"))
     end
   end)
 end
@@ -170,10 +160,16 @@ local function copy_secret(value, mime, done)
     return ok
   end
   write_secret_digest(value)
-  if sensitive_ok == false or data_dir == nil then return finish(copy_fallback(value, mime)) end
+  local function fail()
+    noctalia.state.set("secret_digest", nil)
+    noctalia.state.set("secret_clear_at", 0)
+    notify_error(tr("notify.sensitive_failed"), tr("notify.sensitive_failed_body"))
+    return finish(false)
+  end
+  if sensitive_ok == false or data_dir == nil then return fail() end
   copy_seq = copy_seq + 1
   local temp = data_dir .. "/copy-" .. tostring(noctalia.nowMs()) .. "-" .. tostring(copy_seq) .. ".txt"
-  if not noctalia.writeFile(temp, value) then return finish(copy_fallback(value, mime)) end
+  if not noctalia.writeFile(temp, value) then return fail() end
   local started = noctalia.runAsync({ "sh", "-c", SENSITIVE_COPY, "sh", temp, mime }, function(result)
     noctalia.removeFile(temp)
     if result ~= nil and result.exitCode == 0 then
@@ -181,20 +177,19 @@ local function copy_secret(value, mime, done)
       return finish(true)
     end
     sensitive_ok = false
-    return finish(copy_fallback(value, mime))
+    return fail()
   end)
   if not started then
     if finished then return true end
     noctalia.removeFile(temp)
     sensitive_ok = false
-    return finish(copy_fallback(value, mime))
+    return fail()
   end
   return true
 end
 
 local function copy(value, mime, sensitive, done)
-  if sensitive and mime == "text/plain" then return copy_secret(value, mime, done) end
-  if sensitive then write_secret_digest(value) end
+  if sensitive then return copy_secret(value, mime, done) end
   local ok = copy_fallback(value, mime)
   if done then done(ok) end
   return ok
@@ -789,7 +784,7 @@ local function form_pane(title, fields, error, actions, opts)
   return col(children, props)
 end
 
-local function item_meta(item, with_lines)
+local function item_meta(item, with_lines, now)
   if item.kind == "secret" then
     if item.username ~= nil and item.username ~= "" then
       if item.subtitle ~= "" then return tr("panel.meta.secret_user", { user = item.username, folder = item.subtitle }) end
@@ -798,7 +793,7 @@ local function item_meta(item, with_lines)
     if item.subtitle ~= "" then return tr("panel.meta.secret", { folder = item.subtitle }) end
     return tr("panel.meta.secret_plain")
   end
-  local age = age_label(item.ts)
+  local age = age_label(item.ts, now)
   local prefix = age ~= "" and (age .. " · ") or ""
   if item.kind == "image" then
     local size = model.size_label(item.image.size)
@@ -824,9 +819,9 @@ local function focus_row(item, index, click_id)
   load_entry(item)
 end
 
-local function render_row(item, index)
+local function render_row(item, index, now)
   local known = item.kind == "secret" and (item.entry or entry_cache[item.payload.name]) or nil
-  local title = label(item.kind == "image" and tr("panel.image") or item.title, { maxLines = 1, fontWeight = index == selected and "medium" or "regular" })
+  local title = label(item.kind == "image" and tr("panel.image") or item.title, { maxLines = 1, fontWeight = index == selected and "medium" or nil })
   local title_line = entry_kind(known) == "key"
     and row({ title, label(tr("panel.kind.key"), { fontSize = 10, color = "on_surface_variant" }) }, { gap = 6, align = "center" })
     or title
@@ -834,7 +829,7 @@ local function render_row(item, index)
     glyph(item.kind == "image" and "photo" or item.kind == "secret" and "key" or "file-text", 16, item.kind == "secret" and "primary" or "on_surface_variant"),
     col({
       title_line,
-      label(item_meta(item, false), { fontSize = 11, color = "on_surface_variant", maxLines = 1 }),
+      label(item_meta(item, false, now), { fontSize = 11, color = "on_surface_variant", maxLines = 1 }),
     }, { gap = 1, flexGrow = 1 }),
   }
   if item.pinned == true then children[#children + 1] = glyph("pin-filled", 12, "primary") end
@@ -870,7 +865,11 @@ local function empty_list()
   elseif query ~= "" then
     title = tr("panel.empty_search")
   elseif source == "clip" then
-    title, hint = tr("panel.empty_clipboard"), tr("panel.empty_hint")
+    if type(noctalia.state.get("history_error")) == "string" then
+      title, hint = tr("panel.history_error"), tr("panel.history_error_hint")
+    else
+      title, hint = tr("panel.empty_clipboard"), tr("panel.empty_hint")
+    end
   else
     title, hint = tr("panel.empty_secrets"), tr("panel.empty_secrets_hint")
   end
@@ -1089,7 +1088,7 @@ local function secret_actions(item)
   return col(children, { key = "secret-actions", flexGrow = 0, fill = fill, border = "outline_variant/0.25", borderWidth = 1, radius = 12, padding = 16, gap = 10, align = "stretch" })
 end
 
-local function preview_pane(item)
+local function preview_pane(item, now)
   if item == nil then
     local fill, colors = card_style()
     return col({
@@ -1102,7 +1101,7 @@ local function preview_pane(item)
     row({
       col({
         label(item.kind == "image" and tr("panel.image_item") or item.kind == "secret" and item.title or tr("panel.text_item"), { fontSize = 14, fontWeight = "bold", maxLines = 1 }),
-        label(item_meta(item), { fontSize = 11, color = "on_surface_variant", maxLines = 1 }),
+        label(item_meta(item, nil, now), { fontSize = 11, color = "on_surface_variant", maxLines = 1 }),
       }, { gap = 2, flexGrow = 1 }),
       icon("close", tr("panel.close"), function() panel.close() end),
     }, { align = "center", gap = 8 }),
@@ -1278,12 +1277,16 @@ local function show_source(next)
 end
 
 render = function()
-  local first = math.floor((selected - 1) / PAGE_SIZE) * PAGE_SIZE + 1
-  local last = math.min(#visible, first + PAGE_SIZE - 1)
+  local now = noctalia.nowMs()
   local rows = {}
-  for index = first, last do rows[#rows + 1] = render_row(visible[index], index) end
+  for index = 1, #visible do rows[#rows + 1] = render_row(visible[index], index, now) end
   local current = selected_item()
   local list = #rows == 0 and empty_list() or scroll(rows, { flexGrow = 1, gap = 2, revealKey = current and ("row-" .. current.id) or "" })
+  local history_error = noctalia.state.get("history_error")
+  local list_block = list
+  if type(history_error) == "string" and #rows > 0 then
+    list_block = col({ label(tr("panel.history_error"), { fontSize = 12, color = "error" }), list }, { flexGrow = 1, gap = 4 })
+  end
   local tabs = row({
     button(tr("panel.tab.clipboard") .. "  " .. tostring(#clips), function() show_source("clip") end, { variant = source == "clip" and "primary" or "ghost", controlSize = "sm" }),
     button(tr("panel.tab.secrets") .. "  " .. tostring(#secrets), function() show_source("secret") end, { variant = source == "secret" and "primary" or "ghost", controlSize = "sm" }),
@@ -1291,13 +1294,8 @@ render = function()
   local left = {
     tabs,
     input("query_" .. tostring(input_key), query, source == "clip" and tr("panel.placeholder_clip") or tr("panel.placeholder_secret"), not create.open, set_query, function() activate_current(nil) end),
-    list,
+    list_block,
   }
-  local pages = math.max(1, math.ceil(#visible / PAGE_SIZE))
-  if pages > 1 then
-    local page = math.floor((selected - 1) / PAGE_SIZE) + 1
-    left[#left + 1] = label(tostring(page) .. " / " .. tostring(pages), { fontSize = 10, color = "on_surface_variant", textAlign = "center" })
-  end
   if source == "secret" then
     left[#left + 1] = row({
       button(tr("panel.new_secret"), open_create, { glyph = "plus", flexGrow = 1, enabled = not create.open, controlSize = "sm" }),
@@ -1307,7 +1305,7 @@ render = function()
   panel.render(row({
     col(left, { width = LEFT_WIDTH, gap = 10, align = "stretch" }),
     ui.separator({ orientation = "vertical" }),
-    col({ create.open and source == "secret" and create_pane() or preview_pane(current) }, { flexGrow = 1, gap = 10, align = "stretch" }),
+    col({ create.open and source == "secret" and create_pane() or preview_pane(current, now) }, { flexGrow = 1, gap = 10, align = "stretch" }),
   }, { flexGrow = 1, gap = 14, align = "stretch" }))
 end
 
@@ -1347,8 +1345,10 @@ refresh = function()
       end
       pending_select = nil
     end
-    render()
-    if source == "secret" then load_entry(selected_item()) end
+    if source == "secret" then
+      render()
+      load_entry(selected_item())
+    end
   end)
 end
 
@@ -1373,6 +1373,24 @@ request_delete = function(name)
   end)
 end
 
+local function capture_target()
+  open_target = nil
+  run({ "niri", "msg", "--json", "windows" }, function(result, ok)
+    local windows = nil
+    if ok and result ~= nil and type(result.stdout) == "string" then
+      windows = noctalia.json.decode(result.stdout)
+    end
+    open_target = ok and focus.pick_target(windows) or nil
+    if open_target == nil then
+      noctalia.log("sesame: could not capture the window behind the panel")
+    end
+    if open then
+      clips = normalize_history(noctalia.state.get("history"))
+      refresh()
+    end
+  end)
+end
+
 function onOpen(context)
   open = true
   capture_target()
@@ -1383,8 +1401,6 @@ function onOpen(context)
   delete_busy = false
   reset_selection()
   reset_create()
-  clips = normalize_history(noctalia.state.get("history"))
-  refresh()
 end
 
 function onClose()
@@ -1447,4 +1463,8 @@ noctalia.state.watch("history", function(value)
     rebuild()
     render()
   end
+end)
+
+noctalia.state.watch("history_error", function(_)
+  if open then refresh() end
 end)

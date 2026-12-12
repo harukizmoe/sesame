@@ -58,7 +58,10 @@ end
 
 local function save(done)
   local function stop(message)
-    if message then noctalia.log("sesame: " .. message) end
+    if message then
+      noctalia.log("sesame: " .. message)
+      noctalia.state.set("history_error", message)
+    end
     if done then done(false) end
   end
   if load_state ~= "ready" or data_dir == nil or history_key == nil then return stop() end
@@ -83,10 +86,19 @@ local function save(done)
     local good = encrypted and persist and load_state == "ready" and epoch == persist_epoch
     if good then
       good = enc_path ~= nil and noctalia.renameFile(enc_tmp_path, enc_path)
-      if not good then noctalia.log("sesame: could not move encrypted history") end
+      if not good then
+        noctalia.log("sesame: could not move encrypted history")
+        noctalia.state.set("history_error", "could not move encrypted history")
+      else
+        noctalia.state.set("history_error", nil)
+        if plain_path then noctalia.removeFile(plain_path) end
+      end
     end
     if not good then
       if not encrypted then noctalia.log("sesame: could not encrypt history") end
+      if noctalia.state.get("history_error") == nil then
+        noctalia.state.set("history_error", encrypted and "history changed while saving" or "could not encrypt history")
+      end
       for _, path in ipairs({ tmp_path, enc_bin_path, enc_tmp_path }) do
         if path then noctalia.removeFile(path) end
       end
@@ -147,6 +159,7 @@ end
 
 local function block(reason)
   load_state = "blocked"
+  noctalia.state.set("history_error", tostring(reason))
   noctalia.log("sesame: " .. reason)
 end
 
@@ -191,14 +204,14 @@ local function migrate()
     merge_rows(rows)
   end
   load_state = "ready"
+  noctalia.state.set("history_error", nil)
   publish()
-  save(function(encrypted)
-    if encrypted and plain_path then noctalia.removeFile(plain_path) end
-  end)
+  save()
 end
 
 local function start_persist()
   load_state = "loading"
+  noctalia.state.set("history_error", nil)
   local epoch = persist_epoch
   if tmp_path then noctalia.removeFile(tmp_path) end
   if dec_path then noctalia.removeFile(dec_path) end
@@ -227,6 +240,8 @@ local function start_persist()
       end
       merge_rows(decoded)
       load_state = "ready"
+      noctalia.state.set("history_error", nil)
+      if plain_path then noctalia.removeFile(plain_path) end
       publish()
     end)
   end)
@@ -261,6 +276,7 @@ local function apply_config()
       start_persist()
     else
       noctalia.log("sesame: no plugin data directory; history stays in memory")
+      noctalia.state.set("history_error", "no plugin data directory; history stays in memory")
     end
   elseif not want_persist then
     if persist then
@@ -271,6 +287,7 @@ local function apply_config()
       if path and noctalia.fileExists(path) then noctalia.removeFile(path) end
     end
     load_state = "idle"
+    noctalia.state.set("history_error", nil)
   end
   trim_to_limit()
   save()
