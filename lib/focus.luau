@@ -19,8 +19,16 @@ function M.pick_target(windows)
   return best_id
 end
 
+local function match_command(arg)
+  return 'printf "%s" "$out" | grep -q \'"id"[[:space:]]*:[[:space:]]*\'"$' .. arg .. '"\'[[:space:]]*[},]\''
+end
+
 function M.check_command(arg)
-  return 'if [ -z "$NIRI_SOCKET" ] || [ -z "$' .. arg .. '" ]; then exit 3; fi; out=$(niri msg --json focused-window 2>/dev/null) || exit 3; printf "%s" "$out" | grep -q \'"id"[[:space:]]*:[[:space:]]*\'"$' .. arg .. '"\'[[:space:]]*[},]\' || exit 3; '
+  return 'if [ -z "$NIRI_SOCKET" ] || [ -z "$' .. arg .. '" ]; then exit 3; fi; out=$(niri msg --json focused-window 2>/dev/null) || exit 3; ' .. match_command(arg) .. ' || exit 3; '
+end
+
+function M.wait_command(arg)
+  return 'if [ -z "$NIRI_SOCKET" ] || [ -z "$' .. arg .. '" ]; then exit 3; fi; i=0; while [ $i -lt 20 ]; do out=$(niri msg --json focused-window 2>/dev/null) || exit 3; ' .. match_command(arg) .. ' && exit 0; i=$((i+1)); sleep 0.05; done; exit 3; '
 end
 
 return M

@@ -68,7 +68,29 @@ os.execute("chmod +x " .. dir .. "/check2.sh")
 local _, _, type_code = os.execute("NIRI_SOCKET=test PATH=" .. dir .. ":$PATH sh " .. dir .. "/check2.sh dummy 4")
 check("type target", type_code == 0)
 
-os.execute("rm -rf " .. dir .. " " .. dir42)
+handle = assert(io.open(dir .. "/wait.sh", "w"))
+handle:write("#!/bin/sh\n" .. focus.wait_command("1") .. "\n")
+handle:close()
+os.execute("chmod +x " .. dir .. "/wait.sh")
+
+local function wait_code(target, bin)
+  local target_arg = target ~= nil and (" " .. tostring(target)) or ""
+  local _, _, code = os.execute("NIRI_SOCKET=test PATH=" .. (bin or dir) .. ":$PATH sh " .. dir .. "/wait.sh" .. target_arg)
+  return code
+end
+
+check("wait matches", wait_code(4) == 0)
+check("wait times out", wait_code(5) == 3)
+
+local dir_delay = dir .. "delay"
+os.execute("mkdir -p " .. dir_delay)
+handle = assert(io.open(dir_delay .. "/niri", "w"))
+handle:write("#!/bin/sh\nn=$(cat " .. dir_delay .. "/count 2>/dev/null || echo 0)\nn=$((n+1))\necho \"$n\" > " .. dir_delay .. "/count\nif [ \"$n\" -lt 2 ]; then printf '%s\\n' '{\"id\":5,\"is_focused\":true}'; else printf '%s\\n' '{\"id\":4,\"is_focused\":true}'; fi\n")
+handle:close()
+os.execute("chmod +x " .. dir_delay .. "/niri")
+check("wait retries", wait_code(4, dir_delay) == 0)
+
+os.execute("rm -rf " .. dir .. " " .. dir42 .. " " .. dir_delay)
 
 if failures > 0 then
   io.write(failures, " failures\n")
