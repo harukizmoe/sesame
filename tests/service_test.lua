@@ -149,6 +149,7 @@ if scenario == "nil" then config.persist_history = nil end
 
 local state = {}
 local watchers = {}
+local unreadable_plain = scenario == "plain_unreadable"
 
 local function run_async(argv, callback)
   local parts = {}
@@ -173,7 +174,10 @@ noctalia = {
   mkdirAll = function(path) os.execute("mkdir -p " .. quote(path)) return true end,
   listDir = function(path) return list_dir(path) end,
   removeFile = function(path) os.remove(path) return true end,
-  readFile = function(path) return read_file(path) end,
+  readFile = function(path)
+    if unreadable_plain and path == DIR .. "/history.json" then return nil end
+    return read_file(path)
+  end,
   writeFile = function(path, content) return write_file(path, content) end,
   fileExists = function(path) return exists(path) end,
   renameFile = function(from, to) return os.rename(from, to) end,
@@ -216,7 +220,7 @@ if scenario == "both" or scenario == "nil" then
   os.remove(DIR .. "/enc.json")
   os.remove(DIR .. "/enc.bin")
 end
-if scenario == "both" then
+if scenario == "both" or scenario == "plain_unreadable" then
   write_file(DIR .. "/history.json", '[{"text":"plain-row","ts":1}]')
 end
 
@@ -256,6 +260,9 @@ if scenario == "both" then
 elseif scenario == "nil" then
   check("nil config keeps encrypted history", exists(DIR .. "/history.enc"))
   check("nil config loads encrypted row", table.concat(texts, ","):find("enc-row", 1, true) ~= nil, table.concat(texts, ","))
+elseif scenario == "plain_unreadable" then
+  check("unreadable plaintext kept", exists(DIR .. "/history.json"))
+  check("unreadable plaintext reports error", tostring(state.history_error):find("could not read history.json", 1, true) ~= nil, tostring(state.history_error))
 end
 
 if scenario == "exit" then

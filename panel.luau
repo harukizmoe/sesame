@@ -1395,7 +1395,6 @@ local function refresh_list()
   if not noctalia.commandExists("gopass") then
     loading, secrets, load_failed = false, {}, true
     rebuild()
-    if pane == "field" or pane == "password" then reset_field() end
     render()
     return
   end
