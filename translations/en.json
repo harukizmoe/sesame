@@ -111,6 +111,7 @@
       "copy": "Copy field",
       "copy_done": "{field} copied",
       "loading": "Reading fields...",
+      "select_to_load": "Select this entry to load its fields.",
       "error": "Could not read fields: {error}",
       "add": "Add field",
       "add_title": "Add field",
@@ -131,6 +132,8 @@
       "delete_confirm": "Delete field {key}?",
       "delete_warning": "This cannot be undone.",
       "error_duplicate": "Field names must be unique.",
+      "error_missing": "That field no longer exists.",
+      "error_changed": "The entry changed while it was open. Try again.",
       "delete_failed": "Could not delete the field."
     },
     "create": {},

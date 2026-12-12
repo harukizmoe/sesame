@@ -111,6 +111,7 @@
       "copy": "复制字段",
       "copy_done": "{field} 已复制",
       "loading": "正在读取字段...",
+      "select_to_load": "选中条目后读取字段。",
       "error": "字段读取失败：{error}",
       "add": "添加字段",
       "add_title": "添加字段",
@@ -131,6 +132,8 @@
       "delete_confirm": "删除字段 {key}？",
       "delete_warning": "此操作无法撤销。",
       "error_duplicate": "字段名不能重复。",
+      "error_missing": "该字段已不存在。",
+      "error_changed": "条目在编辑期间发生了变化，请重试。",
       "delete_failed": "删除字段失败。"
     },
     "create": {},
