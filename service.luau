@@ -132,8 +132,12 @@ local function load_key(done)
 end
 
 local function merge_plaintext()
-  local raw = plain_path and noctalia.readFile(plain_path)
-  if raw == nil then return true end
+  if plain_path == nil or not noctalia.fileExists(plain_path) then return true end
+  local raw = noctalia.readFile(plain_path)
+  if raw == nil then
+    block("could not read history.json; leaving it untouched")
+    return false
+  end
   local rows = noctalia.json.decode(raw)
   if not history_mod.valid_rows(rows) then
     block("history.json did not decode; leaving it untouched")
