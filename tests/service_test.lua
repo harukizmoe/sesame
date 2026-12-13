@@ -146,6 +146,7 @@ os.execute("chmod +x " .. quote(BIN .. "/gopass"))
 
 local config = { history_limit = 200, persist_history = true, copy_clear_seconds = 45, default_action = "copy" }
 if scenario == "nil" then config.persist_history = nil end
+if scenario == "false" then config.persist_history = false end
 
 local state = {}
 local watchers = {}
@@ -223,6 +224,10 @@ end
 if scenario == "both" or scenario == "plain_unreadable" then
   write_file(DIR .. "/history.json", '[{"text":"plain-row","ts":1}]')
 end
+if scenario == "false" then
+  write_file(DIR .. "/history.json", "[]")
+  write_file(DIR .. "/history.enc", "enc")
+end
 
 package.preload["./lib/model.luau"] = function() return dofile("lib/model.luau") end
 package.preload["./model.luau"] = function() return dofile("lib/model.luau") end
@@ -257,12 +262,26 @@ if scenario == "both" then
   check("encrypted row loaded", table.concat(texts, ","):find("enc-row", 1, true) ~= nil, table.concat(texts, ","))
   check("plaintext removed after merge", not exists(DIR .. "/history.json"))
   check("encrypted history exists", exists(DIR .. "/history.enc"))
+  local function pinned_of(text)
+    for _, entry in ipairs(state.history or {}) do
+      if entry.text == text then return entry.pinned end
+    end
+  end
+  noctalia.state.set("history_pin", { text = "plain-row", pinned = true })
+  check("pin sets true", pinned_of("plain-row") == true)
+  noctalia.state.set("history_pin", { text = "plain-row", pinned = true })
+  check("duplicate pin keeps true", pinned_of("plain-row") == true)
+  noctalia.state.set("history_pin", { text = "plain-row", pinned = false })
+  check("pin sets false", pinned_of("plain-row") == nil)
 elseif scenario == "nil" then
   check("nil config keeps encrypted history", exists(DIR .. "/history.enc"))
   check("nil config loads encrypted row", table.concat(texts, ","):find("enc-row", 1, true) ~= nil, table.concat(texts, ","))
 elseif scenario == "plain_unreadable" then
   check("unreadable plaintext kept", exists(DIR .. "/history.json"))
   check("unreadable plaintext reports error", tostring(state.history_error):find("could not read history.json", 1, true) ~= nil, tostring(state.history_error))
+elseif scenario == "false" then
+  check("false deletes encrypted history", not exists(DIR .. "/history.enc"))
+  check("false deletes plaintext history", not exists(DIR .. "/history.json"))
 end
 
 if scenario == "exit" then
