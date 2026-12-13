@@ -388,9 +388,9 @@ function onExit(_signal, reason)
     history = {}
   end
   tempfiles.remove(dec_path)
-  tempfiles.remove(enc_bin_path)
   if not save_busy then
     tempfiles.remove(tmp_path)
+    tempfiles.remove(enc_bin_path)
     tempfiles.remove(enc_tmp_path)
   end
   if not persist then
